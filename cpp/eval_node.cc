@@ -450,13 +450,9 @@ const SumNode* SumNode::OrderlyForceCell(int cell, int letter, EvalNodeArena& ar
     return this;
   }
 
-  int non_cell_points = points_;
-
-  uint32_t child_letters = top_choice->ChildLetters();
-  assert(child_letters & (1 << letter));
-
   auto child = top_choice->GetChildForLetter(letter);
   if (child) {
+    int non_cell_points = points_;
     return merge_orderly_tree_children(
         child,
         non_cell_child_cells,
