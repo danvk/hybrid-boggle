@@ -216,6 +216,7 @@ class HybridTreeBreaker:
         self.details_.n_force += 1
         choices.append(None)
         for letter in range(0, num_lets):
+            start_s = time.time()
             arena_level = arena.save_level()
             subtree = tree.orderly_force_cell(
                 cell,
