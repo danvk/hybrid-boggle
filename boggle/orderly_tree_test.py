@@ -17,6 +17,7 @@ from boggle.eval_node import (
     eval_all,
     eval_node_to_string,
     merge_orderly_tree,
+    orderly_force_all_letters,
     split_orderly_tree,
 )
 from boggle.ibuckets import PyBucketBoggler
@@ -197,7 +198,7 @@ def test_orderly_merge():
     m1 = merge_orderly_tree(choice0.children[1], tree1, arena)
     assert m1.bound == snapshot(18)
 
-    force = t.orderly_force_cell(0, num_letters[0], arena)
+    force = orderly_force_all_letters(t, 0, num_letters[0], arena)
     assert len(force) == 2
     for c in force:
         c.assert_orderly(split_order)
@@ -215,7 +216,7 @@ def test_orderly_force22(is_python):
     otb.parse_board(board)
     arena = otb.create_arena()
     t = otb.build_tree(arena)
-    force = t.orderly_force_cell(0, num_letters[0], arena)
+    force = orderly_force_all_letters(t, 0, num_letters[0], arena)
 
     txt = "\n\n".join(
         f"{i}: " + eval_node_to_string(t, cells, top_cell=0)
@@ -275,7 +276,7 @@ def test_force_invariants22(is_python):
             prev_cells = [cell for cell, _letter in prev_choices]
             assert i not in prev_cells
             if tree:
-                force = tree.orderly_force_cell(i, num_letters[i], arena)
+                force = orderly_force_all_letters(tree, i, num_letters[i], arena)
             else:
                 force = [None] * num_letters[i]
             assert len(force) == num_letters[i]
@@ -392,8 +393,7 @@ def test_force_invariants44():
     cells = [*base_cells]
     unforced_cells = {*range(16)}
     for cell, letter in forces:
-        forces = t.orderly_force_cell(cell, base_num_letters[cell], arena)
-        t = forces[letter]
+        t = t.orderly_force_cell(cell, letter, arena)
         cells[cell] = cells[cell][letter]
         unforced_cells.remove(cell)
 
@@ -479,8 +479,7 @@ def test_missing_top_choice():
     cells = [*base_cells]
     unforced_cells = {*range(16)}
     for cell, letter in forces:
-        forces = t.orderly_force_cell(cell, base_num_letters[cell], arena)
-        t = forces[letter]
+        t = t.orderly_force_cell(cell, letter, arena)
         cells[cell] = cells[cell][letter]
         unforced_cells.remove(cell)
 

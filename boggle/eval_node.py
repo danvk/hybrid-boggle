@@ -44,46 +44,36 @@ class SumNode:
         self.bound = 0
 
     def orderly_force_cell(
-        self, cell: int, num_lets: int, arena: PyArena
-    ) -> list[Self]:
-        """Return trees for each possible choice for cell."""
+        self, cell: int, letter: int, arena: PyArena
+    ) -> "SumNode | None":
+        """Return the tree for one choice of letter on cell, or None if nothing scores."""
         # See https://www.danvk.org/2025/04/10/following-insight.html#lift--orderly-force--merge
         if not self.children:
-            return [self]
+            raise ValueError("tried to force empty cell")
         top_choice = self.children.get(cell)
 
         if top_choice is None:
-            return [self] * num_lets  # See comment in C++
+            return self  # See comment in C++
 
         non_cell_children = {k: v for k, v in self.children.items() if k != cell}
         non_cell_points = self.points
 
-        out = [None] * num_lets
-        # Iterate only over set bits in the bitmask
-        remaining_bits = top_choice.child_letters
-        while remaining_bits:
-            letter = countr_zero(remaining_bits)
-            if letter < num_lets:
-                child = top_choice.get_child_for_letter(letter)
-                if child:
-                    out[letter] = merge_orderly_tree_children(
-                        child, non_cell_children, non_cell_points, arena
-                    )
-            remaining_bits &= remaining_bits - 1  # Clear the lowest set bit
+        child = top_choice.get_child_for_letter(letter)
+        if child:
+            return merge_orderly_tree_children(
+                child, non_cell_children, non_cell_points, arena
+            )
 
-        if top_choice.child_letters.bit_count() < num_lets:
-            # TODO: if there's >1 of these, this could result in a lot of duplicate work.
-            other_bound = sum(c.bound for c in non_cell_children.values())
-            if other_bound > 0 or non_cell_points > 0:
-                for i, child in enumerate(out):
-                    if not child:
-                        point_node = SumNode()
-                        point_node.points = non_cell_points
-                        point_node.bound = point_node.points + other_bound
-                        point_node.children = non_cell_children
-                        arena.add_node(point_node)
-                        out[i] = point_node
-        return out
+        # This letter has no words through this cell, but other cells can still score.
+        other_bound = sum(c.bound for c in non_cell_children.values())
+        if other_bound > 0 or non_cell_points > 0:
+            point_node = SumNode()
+            point_node.points = non_cell_points
+            point_node.bound = point_node.points + other_bound
+            point_node.children = non_cell_children
+            arena.add_node(point_node)
+            return point_node
+        return None
 
     def orderly_bound(
         self,
@@ -360,6 +350,11 @@ class ChoiceNode:
         if self.children:
             out["children"] = [c.to_json(max_depth - 1) for c in self.children if c]
         return out
+
+
+def orderly_force_all_letters(tree, cell: int, num_lets: int, arena) -> list:
+    """Force every letter on a cell. Works with both Python and C++ trees."""
+    return [tree.orderly_force_cell(cell, letter, arena) for letter in range(num_lets)]
 
 
 def countr_zero(n: int):
