@@ -16,8 +16,10 @@ struct TreeBuilderStats {
   float sort_s;
   // float uniq_s; -- too fast, not worth tracking
   float build_s;
+  float dedup_s;
   uint32_t n_paths;
   uint32_t n_uniq;
+  uint32_t n_dedup;
 };
 
 template <int M, int N>
@@ -28,6 +30,8 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
       cell_to_order_[BucketBoggler<M, N>::SPLIT_ORDER[i]] = i;
     }
     used_ordered_ = 0;
+    max_paths_ = 0;
+    too_many_paths_ = false;
   }
   virtual ~OrderlyTreeBuilder() {}
 
@@ -37,15 +41,33 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
   using BoardClassBoggler<M, N>::bd_;
   using BoardClassBoggler<M, N>::used_;
 
-  /** Build an EvalTree for the current board. */
-  const SumNode* BuildTree(EvalNodeArena& arena);
+  /**
+   * Build an EvalTree for the current board.
+   *
+   * Cells with a single letter are left out of the paths. With one such cell, this
+   * builds the same tree as forcing that cell, without materializing the larger tree.
+   * With more, it can be tighter: paths of the same word that only differ in those
+   * cells collapse into one.
+   *
+   * If max_paths > 0 and the board has more than that many word paths, this gives up
+   * and returns nullptr without building a tree. This lets callers fix a cell to each
+   * of its letters and build smaller trees instead.
+   *
+   * If dedup is set, a path is dropped when another path of the same word uses a strict
+   * subset of its (cell, letter) pairs. Any board with the longer path also has the
+   * shorter one, and a word only scores once, so the tree is still an upper bound. This
+   * only drops paths when some cells have a single letter.
+   */
+  const SumNode* BuildTree(
+      EvalNodeArena& arena, uint64_t max_paths = 0, bool dedup = false
+  );
 
   unique_ptr<EvalNodeArena> CreateArena() { return create_eval_node_arena(); }
 
   struct WordPath {
     array<uint8_t, 2 * M * N> path;
-    uint32_t word_id : 24;
-    uint8_t points : 8;
+    uint32_t word_id;
+    uint16_t points;  // Summed over distinct words with the same path.
   };
 
   TreeBuilderStats GetStats() const { return stats_; }
@@ -57,6 +79,8 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
   int choices_[M * N];         // cell order -> letter index
   int num_paths_;
   vector<WordPath> words_;
+  uint64_t max_paths_;
+  bool too_many_paths_;
   TreeBuilderStats stats_;
 
   void DoAllDescents(int cell, int n, int length, Trie* t, EvalNodeArena& arena);
@@ -65,6 +89,7 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
 
   static bool WordComparator(const WordPath& a, const WordPath& b);
   static void UniqueWordList(vector<WordPath>& words);
+  static uint32_t DropDominatedPaths(vector<WordPath>& words);
 
   // TODO: doesn't C++ have a range API now?
   SumNode* RangeToSumNode(
@@ -85,8 +110,10 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
 };
 
 template <int M, int N>
-const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(EvalNodeArena& arena) {
-  TreeBuilderStats stats;
+const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
+    EvalNodeArena& arena, uint64_t max_paths, bool dedup
+) {
+  TreeBuilderStats stats{};
   auto start = chrono::high_resolution_clock::now();
   // cout << "alignment_of<EvalNode>=" << alignment_of<EvalNode>() << endl;
   // cout << "sizeof<WordPath>=" << sizeof(WordPath) << endl;
@@ -103,6 +130,8 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(EvalNodeArena& arena) {
   // This is ~700MB for a 4x4 board, and only held temporarily.
   words_.clear();
   words_.reserve(20'000'000);
+  max_paths_ = max_paths;
+  too_many_paths_ = false;
 
   for (int cell = 0; cell < M * N; cell++) {
     DoAllDescents(cell, 0, 0, dict_, arena);
@@ -111,17 +140,38 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(EvalNodeArena& arena) {
   auto duration = chrono::duration_cast<chrono::milliseconds>(end1 - start).count();
   stats.collect_s = duration / 1000.0;
 
+  if (too_many_paths_) {
+    stats.n_paths = words_.size();
+    stats_ = stats;
+    words_.clear();
+    words_.shrink_to_fit();
+    return nullptr;
+  }
+
   if (words_.empty()) {
     // UniqueWordList and RangeToSumNode assume a non-empty word list.
+    stats_ = stats;
     auto root = arena.NewSumNodeWithCapacity(0);
     return root;
+  }
+
+  stats.n_paths = words_.size();
+  bool has_fixed_cell = false;
+  for (int cell = 0; cell < M * N; cell++) {
+    has_fixed_cell |= bd_[cell][0] != '\0' && bd_[cell][1] == '\0';
+  }
+  if (dedup && has_fixed_cell) {
+    stats.n_dedup = DropDominatedPaths(words_);
+    auto end_dedup = chrono::high_resolution_clock::now();
+    duration = chrono::duration_cast<chrono::milliseconds>(end_dedup - end1).count();
+    stats.dedup_s = duration / 1000.0;
+    end1 = end_dedup;
   }
 
   sort(words_.begin(), words_.end(), WordComparator);
   auto end2 = chrono::high_resolution_clock::now();
   duration = chrono::duration_cast<chrono::milliseconds>(end2 - end1).count();
   stats.sort_s = duration / 1000.0;
-  stats.n_paths = words_.size();
   // PrintWordList();
 
   UniqueWordList(words_);
@@ -164,6 +214,9 @@ template <int M, int N>
 void OrderlyTreeBuilder<M, N>::DoAllDescents(
     int cell, int n, int length, Trie* t, EvalNodeArena& arena
 ) {
+  if (too_many_paths_) {
+    return;
+  }
   char* c = &bd_[cell][0];
   int j = 0;
   while (*c) {
@@ -415,6 +468,10 @@ template <int M, int N>
 void OrderlyTreeBuilder<M, N>::AddWord(
     int* choices, unsigned int used_ordered, uint32_t word_id, int length
 ) {
+  if (max_paths_ && words_.size() >= max_paths_) {
+    too_many_paths_ = true;
+    return;
+  }
   words_.emplace_back(WordPath());
   WordPath& word = *words_.rbegin();
   const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
@@ -425,6 +482,10 @@ void OrderlyTreeBuilder<M, N>::AddWord(
     int order_index = std::countr_zero(used_ordered);
     int cell = split_order[order_index];
     int letter = choices[order_index];
+    if (bd_[cell][1] == '\0') {
+      used_ordered &= used_ordered - 1;
+      continue;
+    }
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstringop-overflow"
@@ -485,6 +546,93 @@ int PathLength(const array<uint8_t, N>& a) {
     if (a[i] == '\0') break;
   }
   return len;
+}
+
+template <int M, int N>
+uint32_t OrderlyTreeBuilder<M, N>::DropDominatedPaths(vector<WordPath>& words) {
+  constexpr int kPathBytes = 2 * M * N;
+  // Looking for subsets with up to this many fewer pairs keeps the search cheap. A
+  // path dominated by a much shorter one is kept, which is safe.
+  constexpr int kMaxRemoved = 3;
+  sort(words.begin(), words.end(), [](const WordPath& a, const WordPath& b) {
+    if (a.word_id != b.word_id) {
+      return a.word_id < b.word_id;
+    }
+    return memcmp(a.path.data(), b.path.data(), kPathBytes) < 0;
+  });
+
+  auto path_less = [](const WordPath& w, const array<uint8_t, kPathBytes>& p) {
+    return memcmp(w.path.data(), p.data(), kPathBytes) < 0;
+  };
+
+  size_t n = words.size();
+  size_t write_idx = 0;
+  uint32_t num_dropped = 0;
+  vector<int> lens;
+  vector<bool> drop;
+  array<uint8_t, kPathBytes> sub;
+  for (size_t g0 = 0; g0 < n;) {
+    size_t g1 = g0 + 1;
+    while (g1 < n && words[g1].word_id == words[g0].word_id) {
+      g1++;
+    }
+    size_t group_size = g1 - g0;
+    lens.resize(group_size);
+    drop.assign(group_size, false);
+    uint32_t lens_present = 0;
+    for (size_t i = 0; i < group_size; i++) {
+      lens[i] = PathLength(words[g0 + i].path);
+      lens_present |= 1u << lens[i];
+    }
+
+    if (std::popcount(lens_present) > 1) {
+      int min_len = std::countr_zero(lens_present);
+      auto begin = words.begin() + g0;
+      auto end = words.begin() + g1;
+      for (size_t i = 0; i < group_size; i++) {
+        const auto& path = words[g0 + i].path;
+        int len = lens[i];
+        for (int r = 1; r <= min(len - min_len, kMaxRemoved) && !drop[i]; r++) {
+          if (!(lens_present & (1u << (len - r)))) {
+            continue;
+          }
+          // Visit each set of r pairs to remove (Gosper's hack).
+          for (uint32_t mask = (1u << r) - 1; mask < (1u << len);) {
+            sub.fill(0);
+            for (int j = 0, k = 0; j < len; j++) {
+              if (!(mask & (1u << j))) {
+                sub[2 * k] = path[2 * j];
+                sub[2 * k + 1] = path[2 * j + 1];
+                k++;
+              }
+            }
+            auto it = lower_bound(begin, end, sub, path_less);
+            if (it != end && memcmp(it->path.data(), sub.data(), kPathBytes) == 0) {
+              drop[i] = true;
+              break;
+            }
+            uint32_t c = mask & -mask;
+            uint32_t next = mask + c;
+            mask = (((next ^ mask) >> 2) / c) | next;
+          }
+        }
+      }
+    }
+
+    for (size_t i = 0; i < group_size; i++) {
+      if (drop[i]) {
+        num_dropped++;
+      } else {
+        if (write_idx != g0 + i) {
+          words[write_idx] = words[g0 + i];
+        }
+        write_idx++;
+      }
+    }
+    g0 = g1;
+  }
+  words.resize(write_idx);
+  return num_dropped;
 }
 
 // Endpoints are _inclusive_; equal ends = 1-element list

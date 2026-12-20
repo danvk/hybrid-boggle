@@ -187,6 +187,9 @@ def get_breaker(args) -> BreakingBundle:
             best_score,
             switchover_score=switchover_score,
             log_breaker_progress=args.log_breaker_progress,
+            max_paths=args.max_paths,
+            dedup=args.dedup,
+            split_depth=args.split_depth,
         )
     elif args.breaker == "ibuckets":
         etb = (PyBucketBoggler if args.python else cpp_bucket_boggler)(t, dims)
@@ -250,6 +253,31 @@ def main():
         help="When to switch from splitting the tree by forcing cells to evaluating the "
         "remaining tree with a DFS. Higher values will use less RAM but potentially run "
         "more slowly. The default is 1.7 * best_score.",
+    )
+    parser.add_argument(
+        "--max_paths",
+        type=int,
+        default=0,
+        help="If a board class has more word paths than this, build a separate tree for "
+        "each letter of its first cell instead of one big tree. This produces the same "
+        "results with much lower peak RAM for large classes, but is slower for small "
+        "ones. 20000000 is a reasonable value for 4x4. The default (0) never splits. "
+        "Only relevant with --breaker=hybrid.",
+    )
+    parser.add_argument(
+        "--split_depth",
+        type=int,
+        default=0,
+        help="Always build separate trees for each combination of letters on the first "
+        "split_depth cells, regardless of --max_paths. Only relevant with "
+        "--breaker=hybrid.",
+    )
+    parser.add_argument(
+        "--dedup",
+        action="store_true",
+        help="When building a tree with some cells fixed, drop word paths that are "
+        "dominated by another path for the same word. This gives tighter bounds. Only "
+        "useful with --max_paths or --split_depth. Requires C++.",
     )
     parser.add_argument(
         "--breaker",

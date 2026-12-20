@@ -35,7 +35,9 @@ void declare_tree_builder(py::module &m, const string &pyclass_name) {
           "build_tree",
           &TB::BuildTree,
           py::return_value_policy::reference,
-          py::arg("arena")
+          py::arg("arena"),
+          py::arg("max_paths") = 0,
+          py::arg("dedup") = false
       )
       .def("parse_board", &TB::ParseBoard)
       .def("as_string", &TB::as_string)
@@ -115,7 +117,9 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def_readwrite("sort_s", &TreeBuilderStats::sort_s)
       .def_readwrite("build_s", &TreeBuilderStats::build_s)
       .def_readwrite("n_paths", &TreeBuilderStats::n_paths)
-      .def_readwrite("n_uniq", &TreeBuilderStats::n_uniq);
+      .def_readwrite("n_uniq", &TreeBuilderStats::n_uniq)
+      .def_readwrite("dedup_s", &TreeBuilderStats::dedup_s)
+      .def_readwrite("n_dedup", &TreeBuilderStats::n_dedup);
 
   py::class_<SumNode>(m, "SumNode")
       .def_property_readonly("bound", &SumNode::Bound)

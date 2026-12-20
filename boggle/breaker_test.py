@@ -77,9 +77,66 @@ def test_breaker(is_python):
             "total_bytes": 21696,
             "n_bound": 3,
             "n_force": 1,
+            "n_builds": 1,
+            "n_dedup": 0,
             "max_multi": 18,
             "bound_secs": [],
             "test_secs": 0.0,
             "best_board": (18, "aste"),
         }
     )
+
+
+@pytest.mark.parametrize("is_python", [True, False])
+def test_breaker_max_paths(is_python):
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python)
+    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
+    boggler = PyBoggler(trie, dims=(3, 3))
+
+    def run(max_paths, **kwargs):
+        breaker = HybridTreeBreaker(
+            otb,
+            boggler,
+            (3, 3),
+            330,
+            switchover_score=400,
+            log_breaker_progress=False,
+            max_paths=max_paths,
+            **kwargs,
+        )
+        breaker.SetBoard(board)
+        return breaker.Break()
+
+    base = run(0)
+    assert base.n_builds == 1
+    assert base.failures == snapshot(
+        ["stseradlp", "stseraglp", "stseravlp", "stsareblp", "stsareblt"]
+    )
+
+    # Only the full class is too big: splitting it by building is just like forcing.
+    split = run(base.n_paths - 1)
+    assert split.n_builds == 1 + len(board.split(" ")[4])
+    assert split.n_force == base.n_force - 1
+    assert split.n_bound == base.n_bound
+    assert split.boards_to_test == base.boards_to_test
+    assert split.failures == base.failures
+    assert split.best_board == base.best_board
+    assert otb.as_string() == board
+
+    # Splitting more cells by building can find fewer candidate boards, but never misses
+    # a failure.
+    deep = run(50)
+    assert deep.n_builds > split.n_builds
+    assert deep.failures == base.failures
+    assert deep.boards_to_test <= base.boards_to_test
+
+    if not is_python:
+        # Dropping dominated paths gives tighter trees, but never misses a failure.
+        for dedup in (
+            run(base.n_paths - 1, dedup=True),
+            run(0, dedup=True, split_depth=2),
+        ):
+            assert dedup.n_dedup > 0
+            assert dedup.failures == base.failures
+            assert dedup.boards_to_test <= base.boards_to_test
+            assert otb.as_string() == board
