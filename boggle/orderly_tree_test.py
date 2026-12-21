@@ -454,7 +454,6 @@ def test_force_invariants44():
     base_board = "bdfgjqvwxz ae hklnrsty bdfgjqvwxz hklnrsty hklnrsty hklnrsty ai ao au ae hklnrsty bdfgjqvwxz hklnrsty ae bdfgjqvwxz"
 
     base_cells = base_board.split(" ")
-    base_num_letters = [len(cell) for cell in base_cells]
 
     arena = otb.create_arena()
     assert otb.parse_board(base_board)
@@ -542,7 +541,6 @@ def test_missing_top_choice():
         "hklnrsty",
         "aeiosuy",
     ]
-    base_num_letters = [len(cell) for cell in base_cells]
     arena = otb.create_arena()
     assert otb.parse_board(" ".join(base_cells))
     root = otb.build_tree(arena)
