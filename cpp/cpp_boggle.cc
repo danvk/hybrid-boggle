@@ -16,10 +16,10 @@ using std::vector;
 
 // See https://stackoverflow.com/a/47749076/388951
 template <int M, int N>
-void declare_bucket_boggler(py::module &m, const string &pyclass_name) {
+void declare_bucket_boggler(py::module& m, const string& pyclass_name) {
   using BB = BucketBoggler<M, N>;
   py::class_<BB>(m, pyclass_name.c_str())
-      .def(py::init<Trie *>())
+      .def(py::init<Trie*>())
       .def("parse_board", &BB::ParseBoard)
       .def("upper_bound", &BB::UpperBound)
       .def("as_string", &BB::as_string)
@@ -28,9 +28,9 @@ void declare_bucket_boggler(py::module &m, const string &pyclass_name) {
 }
 
 template <typename TB>
-void declare_tree_builder(py::module &m, const string &pyclass_name) {
+void declare_tree_builder(py::module& m, const string& pyclass_name) {
   py::class_<TB>(m, pyclass_name.c_str())
-      .def(py::init<Trie *>())
+      .def(py::init<Trie*>())
       .def(
           "build_tree",
           &TB::BuildTree,
@@ -47,10 +47,10 @@ void declare_tree_builder(py::module &m, const string &pyclass_name) {
 }
 
 template <int M, int N>
-void declare_boggler(py::module &m, const string &pyclass_name) {
+void declare_boggler(py::module& m, const string& pyclass_name) {
   using BB = Boggler<M, N>;
   py::class_<BB>(m, pyclass_name.c_str())
-      .def(py::init<Trie *>())
+      .def(py::init<Trie*>())
       .def("score", &BB::Score)
       .def("find_words", &BB::FindWords)
       .def("cell", &BB::Cell)
@@ -78,7 +78,7 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def("set_all_marks", &Trie::SetAllMarks)
       .def_static(
           "reverse_lookup",
-          py::overload_cast<const Trie *, const Trie *>(&Trie::ReverseLookup)
+          py::overload_cast<const Trie*, const Trie*>(&Trie::ReverseLookup)
       )
       .def_static("create_from_file", &Trie::CreateFromFile)
       .def_static("create_from_wordlist", &Trie::CreateFromWordlist);
