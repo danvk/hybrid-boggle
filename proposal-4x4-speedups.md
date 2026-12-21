@@ -239,6 +239,7 @@ Board testing is about 1% of the light stratum's time, but 38–50% of the heavy
 | Relaxed decision diagrams | 2–2.5× slower than the tuned baseline at 4x4; up to ~10 GB | Each state is a whole tree; needs structure sharing first. |
 | Eliminating rare letters by swap arguments | Dropping q, z, x, j: 1.32×, minus about 20% for the lower cutoff | Net gain small. The larger JPA14 alphabet (6.9×) isn't provable cheaply. |
 | Raising the cutoff | Cutoff 5500 still costs 68% of the 3500 run | Most cost is per class, not near-optimal boards. |
+| Merging one edge or center cell's 3 buckets (on top of change 1) | Light classes: edge 1.07× (CI 1.05–1.09), center 1.03× (1.02–1.04). Gain falls to 1.02–1.03× for the heaviest light classes | RAM up about 1.55× per merged cell (max 1.9×). Tree building is only 11–12% of a merged-corner class, so little fixed cost is left to amortize. |
 
 ## Data and scripts
 
