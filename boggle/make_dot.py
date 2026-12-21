@@ -5,6 +5,7 @@ import argparse
 import sys
 
 from boggle.args import add_standard_args
+from boggle.boggler import set_scoring
 from boggle.dimensional_bogglers import LEN_TO_DIMS
 from boggle.eval_node import ChoiceNode, SumNode
 from boggle.split_order import SPLIT_ORDER
@@ -126,6 +127,7 @@ def main():
     add_standard_args(parser)
     parser.add_argument("board", type=str, help="Board class to render.")
     args = parser.parse_args()
+    set_scoring(args.scoring)
     trie = make_py_trie(args.dictionary)
     board = args.board
 

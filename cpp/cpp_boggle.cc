@@ -60,6 +60,21 @@ void declare_boggler(py::module& m, const string& pyclass_name) {
 PYBIND11_MODULE(cpp_boggle, m) {
   m.doc() = "C++ Boggle Solving Tools";
 
+  m.def(
+      "set_word_scores",
+      [](const vector<unsigned int>& scores) {
+        constexpr size_t n = sizeof(gWordScores) / sizeof(gWordScores[0]);
+        if (scores.size() != n) {
+          throw std::invalid_argument("Expected " + std::to_string(n) + " scores");
+        }
+        std::copy(scores.begin(), scores.end(), gWordScores);
+      },
+      "Set points by word length for every Boggler and tree builder in this process."
+  );
+  m.def("get_word_scores", []() {
+    return vector<unsigned int>(std::begin(gWordScores), std::end(gWordScores));
+  });
+
   // TODO: add docstrings for all methods
   py::class_<Trie>(m, "Trie")
       .def(py::init())

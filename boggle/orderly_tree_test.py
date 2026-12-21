@@ -5,7 +5,7 @@ import pytest
 from cpp_boggle import Trie
 from inline_snapshot import external, outsource, snapshot
 
-from boggle.boggler import PyBoggler
+from boggle.boggler import PyBoggler, set_scoring
 from boggle.dimensional_bogglers import (
     cpp_boggler,
     cpp_bucket_boggler,
@@ -575,3 +575,21 @@ def test_missing_top_choice():
 
     # https://www.danvk.org/boggle/?board=rbjfrevpverrresa&multiboggle=1
     assert t.bound == snapshot(1029)
+
+
+def test_word_scoring_bound():
+    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
+    bounds = {}
+    for scoring in ("points", "words"):
+        set_scoring(scoring)
+        try:
+            for is_python in (True, False):
+                _, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python)
+                assert otb.parse_board(board)
+                arena = otb.create_arena()
+                bounds[scoring, is_python] = otb.build_tree(arena).bound
+        finally:
+            set_scoring("points")
+    assert bounds["points", True] == bounds["points", False]
+    assert bounds["words", True] == bounds["words", False]
+    assert bounds["words", True] < bounds["points", True]

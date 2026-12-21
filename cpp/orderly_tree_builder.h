@@ -498,7 +498,7 @@ void OrderlyTreeBuilder<M, N>::AddWord(
 #endif
     used_ordered &= used_ordered - 1;
   }
-  word.points = kWordScores[length];
+  word.points = gWordScores[length];
   word.word_id = word_id;
 }
 
