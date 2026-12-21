@@ -271,7 +271,8 @@ def test_build_with_fixed_cell_matches_force(
         fixed_cells[cell] = char
         direct_otb = get_tree_builder(trie, dims=dims)
         assert direct_otb.parse_board(" ".join(fixed_cells))
-        direct = direct_otb.build_tree(direct_otb.create_arena())
+        direct_arena = direct_otb.create_arena()
+        direct = direct_otb.build_tree(direct_arena)
         if isinstance(direct, SumNode):
             direct.assert_invariants(direct_otb)
             direct.assert_orderly(SPLIT_ORDER[dims])
@@ -286,14 +287,16 @@ def test_build_max_paths(make_trie, get_tree_builder):
     board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
     otb = get_tree_builder(trie, dims=(3, 3))
     assert otb.parse_board(board)
-    root = otb.build_tree(otb.create_arena())
+    root_arena = otb.create_arena()
+    root = otb.build_tree(root_arena)
     n_paths = otb.get_stats().n_paths
     assert n_paths > 100
 
     assert otb.build_tree(otb.create_arena(), max_paths=100) is None
     assert otb.get_stats().n_paths == 100
 
-    t = otb.build_tree(otb.create_arena(), max_paths=n_paths)
+    t_arena = otb.create_arena()
+    t = otb.build_tree(t_arena, max_paths=n_paths)
     assert t is not None
     assert t.bound == root.bound
 
