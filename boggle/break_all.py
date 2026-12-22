@@ -190,6 +190,7 @@ def get_breaker(args) -> BreakingBundle:
             max_paths=args.max_paths,
             dedup=args.dedup,
             split_depth=args.split_depth,
+            index_min_paths=args.dedup_min_paths,
         )
     elif args.breaker == "ibuckets":
         etb = (PyBucketBoggler if args.python else cpp_bucket_boggler)(t, dims)
@@ -278,6 +279,16 @@ def main():
         help="When building a tree with some cells fixed, drop word paths that are "
         "dominated by another path for the same word. This gives tighter bounds. Only "
         "useful with --max_paths or --split_depth. Requires C++.",
+    )
+    parser.add_argument(
+        "--dedup_min_paths",
+        type=int,
+        default=0,
+        help="For classes with at least this many word paths, build an index of word "
+        "paths that become dominated by another path for the same word once the first "
+        "two cells are forced, and drop them when forcing those cells. This gives the "
+        "same tighter bounds as --dedup without rebuilding trees, at the cost of building "
+        "the index. The default (0) never builds one. Requires C++.",
     )
     parser.add_argument(
         "--breaker",

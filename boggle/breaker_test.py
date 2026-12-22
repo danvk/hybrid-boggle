@@ -79,6 +79,9 @@ def test_breaker(is_python):
             "n_force": 1,
             "n_builds": 1,
             "n_dedup": 0,
+            "index_secs": 0.0,
+            "dedup_secs": 0.0,
+            "index_bytes": 0,
             "max_multi": 18,
             "bound_secs": [],
             "test_secs": 0.0,
@@ -140,3 +143,12 @@ def test_breaker_max_paths(is_python):
             assert dedup.failures == base.failures
             assert dedup.boards_to_test <= base.boards_to_test
             assert otb.as_string() == board
+
+        # A DedupIndex drops the same paths while forcing, without rebuilding.
+        indexed = run(0, index_min_paths=1)
+        assert indexed.n_builds == 1
+        assert indexed.n_dedup > 0
+        assert indexed.index_bytes > 0
+        assert indexed.failures == base.failures
+        assert indexed.boards_to_test <= base.boards_to_test
+        assert run(0, index_min_paths=base.n_paths + 1).n_dedup == 0

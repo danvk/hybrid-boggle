@@ -37,8 +37,10 @@ void declare_tree_builder(py::module& m, const string& pyclass_name) {
           py::return_value_policy::reference,
           py::arg("arena"),
           py::arg("max_paths") = 0,
-          py::arg("dedup") = false
+          py::arg("dedup") = false,
+          py::arg("index_min_paths") = 0
       )
+      .def("take_dedup_index", &TB::TakeDedupIndex)
       .def("parse_board", &TB::ParseBoard)
       .def("as_string", &TB::as_string)
       .def("num_reps", &TB::NumReps)
@@ -135,6 +137,24 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def_readwrite("n_uniq", &TreeBuilderStats::n_uniq)
       .def_readwrite("dedup_s", &TreeBuilderStats::dedup_s)
       .def_readwrite("n_dedup", &TreeBuilderStats::n_dedup);
+
+  py::class_<DedupIndex>(m, "DedupIndex")
+      .def("cell", &DedupIndex::Cell)
+      .def("num_paths", &DedupIndex::NumPaths)
+      .def("num_entries", &DedupIndex::NumEntries)
+      .def("bytes", &DedupIndex::Bytes)
+      .def("build_secs", &DedupIndex::BuildSecs)
+      .def("subtract_secs", &DedupIndex::SubtractSecs)
+      .def("num_subtracted", &DedupIndex::NumSubtracted)
+      .def(
+          "subtract",
+          &DedupIndex::Subtract,
+          py::return_value_policy::reference,
+          py::arg("tree"),
+          py::arg("letter0"),
+          py::arg("letter1"),
+          py::arg("arena")
+      );
 
   py::class_<SumNode>(m, "SumNode")
       .def_property_readonly("bound", &SumNode::Bound)

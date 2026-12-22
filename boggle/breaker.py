@@ -86,7 +86,14 @@ class HybridBreakDetails(BreakDetails):
     n_builds: int
     """Number of calls to build_tree, including ones that gave up (see max_paths)"""
     n_dedup: int
-    """Number of word paths dropped because another path dominated them (see dedup)"""
+    """Number of word paths dropped because another path dominated them (see dedup and
+    index_min_paths)"""
+    index_secs: float
+    """Seconds spent building DedupIndexes (see index_min_paths)"""
+    dedup_secs: float
+    """Seconds spent subtracting dominated paths from forced trees"""
+    index_bytes: int
+    """Largest DedupIndex"""
     max_multi: int
     """Highest-observed bound (multiboggle score) from orderly_bound"""
     bound_secs: defaultdict[int, float]
@@ -125,6 +132,7 @@ class HybridTreeBreaker:
         max_paths: int = 0,
         dedup: bool = False,
         split_depth: int = 0,
+        index_min_paths: int = 0,
     ):
         """If max_paths > 0, a board class with more word paths than this is never built
         as one tree. Instead, its first cell in the split order is fixed to each of its
@@ -135,6 +143,10 @@ class HybridTreeBreaker:
         split_depth forces this splitting for the first split_depth cells, regardless
         of max_paths. If dedup is set, trees built with some cells fixed drop paths
         that are dominated by another path for the same word (C++ only).
+
+        If index_min_paths > 0, trees with at least this many word paths get a
+        DedupIndex (C++ only). Forcing the first two cells then drops the paths that
+        dedup would have dropped, without rebuilding the tree.
         """
         self.etb = etb
         self.boggler = boggler
@@ -148,6 +160,8 @@ class HybridTreeBreaker:
         self.max_paths = max_paths
         self.dedup = dedup
         self.split_depth = split_depth
+        self.index_min_paths = index_min_paths
+        self.index_ = None
         self.log_breaker_progress = log_breaker_progress
 
     def SetBoard(self, board: str):
@@ -174,6 +188,9 @@ class HybridTreeBreaker:
             n_force=0,
             n_builds=0,
             n_dedup=0,
+            index_secs=0.0,
+            dedup_secs=0.0,
+            index_bytes=0,
             n_paths=0,
             n_paths_uniq=0,
             max_multi=0,
@@ -207,15 +224,21 @@ class HybridTreeBreaker:
         can_split = len(choices) < self.switchover_depth
         max_paths = self.max_paths if can_split else 0
         kwargs = {"dedup": True} if self.dedup and choices else {}
+        if self.index_min_paths:
+            kwargs["index_min_paths"] = self.index_min_paths
         tree = self.etb.build_tree(arena, max_paths=max_paths, **kwargs)
         ts = self.etb.get_stats()
         d = self.details_
         d.n_builds += 1
         for i, secs in enumerate((ts.collect_s, ts.sort_s, ts.build_s)):
             d.tree_secs[i] += secs
-        if kwargs:
+        if kwargs.get("dedup"):
             d.tree_secs[0] += ts.dedup_s
             d.n_dedup += ts.n_dedup
+        index = self.etb.take_dedup_index() if self.index_min_paths else None
+        if index:
+            d.index_secs += index.build_secs()
+            d.index_bytes = max(d.index_bytes, index.bytes())
         d.secs_by_level[level - 1] += time.time() - start_s
 
         if tree is None:
@@ -230,7 +253,12 @@ class HybridTreeBreaker:
         d.tree_bytes = max(d.tree_bytes, arena.bytes_allocated())
         if self.log_breaker_progress:
             print(f"{choices}: {tree.bound=}, {arena.num_nodes()} nodes")
+        self.index_ = index
         self.attack_tree(tree, level, choices, arena)
+        self.index_ = None
+        if index:
+            d.dedup_secs += index.subtract_secs()
+            d.n_dedup += index.num_subtracted()
 
     def split_and_build(
         self,
@@ -282,8 +310,11 @@ class HybridTreeBreaker:
 
         cell = self.split_order[len(choices)]
         num_lets = len(self.cells[cell])
+        index = self.index_
+        letter0 = None
+        if index and cell == index.cell(1):
+            letter0 = next((l for c, l in choices if c == index.cell(0)), None)
 
-        start_s = time.time()
         self.details_.n_force += 1
         choices.append(None)
         for letter in range(0, num_lets):
@@ -294,12 +325,17 @@ class HybridTreeBreaker:
                 letter,
                 arena,
             )
+            if subtree and index:
+                if cell == index.cell(0):
+                    subtree = index.subtract(subtree, letter, -1, arena)
+                elif letter0 is not None:
+                    subtree = index.subtract(subtree, letter0, letter, arena)
             self.details_.secs_by_level[level] += time.time() - start_s
 
-            if not subtree:
-                continue  # this can happen on truly dead-end paths
-            choices[-1] = (cell, letter)
-            self.attack_tree(subtree, level + 1, choices, arena)
+            # subtree can be empty on truly dead-end paths
+            if subtree:
+                choices[-1] = (cell, letter)
+                self.attack_tree(subtree, level + 1, choices, arena)
             arena.reset_level(arena_level)
         choices.pop()
 

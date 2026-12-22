@@ -1,5 +1,6 @@
 import itertools
 import math
+import random
 
 import pytest
 from cpp_boggle import Trie
@@ -328,6 +329,53 @@ def test_build_dedup():
         bd = "".join(cell[i] for cell, i in zip(cells, choices))
         assert boggler.score(bd) <= dedup_scores[choices] <= plain_score
     assert dedup_scores != plain_scores
+
+
+def test_dedup_index():
+    dims = (3, 3)
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python=False)
+    board = "lnrsy chkmpt lnrsy aeiou aeiou aeiou bdfgjvwxz lnrsy e"
+    cells = board.split(" ")
+    assert otb.parse_board(board)
+    arena = otb.create_arena()
+    root = otb.build_tree(arena, index_min_paths=1)
+    index = otb.take_dedup_index()
+    assert otb.take_dedup_index() is None
+    c0, c1 = SPLIT_ORDER[dims][:2]
+    assert (index.cell(0), index.cell(1)) == (c0, c1)
+    assert index.num_entries() > 0
+
+    ref_otb = cpp_orderly_tree_builder(trie, dims)
+    rng = random.Random(0)
+
+    def check(tree, fixed: dict[int, int]):
+        fixed_cells = [*cells]
+        for cell, letter in fixed.items():
+            fixed_cells[cell] = cells[cell][letter]
+        assert ref_otb.parse_board(" ".join(fixed_cells))
+        ref_arena = ref_otb.create_arena()
+        ref = ref_otb.build_tree(ref_arena, dedup=True)
+        assert tree.bound == ref.bound
+        for _ in range(50):
+            choices = [rng.randrange(len(c)) for c in cells]
+            for cell, letter in fixed.items():
+                choices[cell] = letter
+            ref_choices = [0 if c in fixed else x for c, x in enumerate(choices)]
+            assert tree.score_with_forces(choices) == ref.score_with_forces(ref_choices)
+
+    n_dropped = 0
+    for l0 in range(len(cells[c0])):
+        forced = root.orderly_force_cell(c0, l0, arena)
+        t1 = index.subtract(forced, l0, -1, arena)
+        n_dropped += forced.bound - t1.bound
+        check(t1, {c0: l0})
+        for l1 in range(len(cells[c1])):
+            forced2 = t1.orderly_force_cell(c1, l1, arena)
+            t2 = index.subtract(forced2, l0, l1, arena)
+            n_dropped += forced2.bound - t2.bound
+            check(t2, {c0: l0, c1: l1})
+    assert n_dropped > 0
+    assert index.num_subtracted() > 0
 
 
 # Invariants:
