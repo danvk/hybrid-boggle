@@ -1,18 +1,21 @@
-# Proposal: halving the cost of a full 4x4 break
+# Proposal: cutting the cost of a full 4x4 break about 4×
 
-December 2026. The evidence comes from experiments on the `split-first-build` branch (commit 69115a9) and from scratch prototypes. All timings use current code, the ENABLE2K word list and the 3500 cutoff, on an 8-core Apple laptop running 3 workers at a time.
+December 2026. The evidence comes from experiments on the `split-first-build` branch (this PR, #195), from #196, which is stacked on it, and from scratch prototypes. All timings use the ENABLE2K word list and the 3500 cutoff, on an 8-core Apple laptop running 3 workers at a time.
 
 ## Summary
 
-Of everything tested, two changes are clear wins. A third, small change is required by the second.
+Of everything tested, three changes are clear wins. A fourth, small change is required by the index.
 
-| # | Change | Speedup | Memory per worker | Status |
-|---|---|---|---|---|
-| 1 | One 26-letter bucket per corner (instead of two) | **1.56×** (90% CI 1.42–1.74) | Peak up to ~2× higher, all classes < 5 GB | Measured end to end |
-| 2 | Index-based dedup when forcing the first two cells | **1.28×** (90% CI 1.21–1.35) on top of #1 | +0.1–0.35 GB | Partly measured; the subtraction step is modeled |
-| 0 | Widen `WordPath.points` from `uint8` to `uint16` | — | +4 B per path during builds | Done on `split-first-build` |
+| # | Change | Speedup, points | Speedup, words | Memory per worker | Status |
+|---|---|---|---|---|---|
+| 1 | One 26-letter bucket per corner (instead of two) | **1.56×** (90% CI 1.42–1.74) | 2.24× (2.01–2.54) | Peak up to ~2× higher, all classes < 5 GB | Measured end to end |
+| 3 | Faster `OrderlyBound`, merges and tree building (#196) | **2.17×** (2.03–2.32) on top of #1 | 1.43× (1.35–1.52) | Sample peaks under 4 GB | Measured end to end |
+| 2 | Index-based dedup when forcing the first two cells, for classes with ≥ 20M paths | **1.19×** (1.13–1.25) on top of #1 and #3 | 1.52× (1.23–1.89) | Index up to 0.58 GB; highest peak 3.85 → 4.68 GB | Implemented in this PR; measured end to end |
+| 0 | Widen `WordPath.points` from `uint8` to `uint16` | — | — | +4 B per path during builds | Done on `split-first-build` |
 
-Together they project to about **2.0× (90% CI 1.9–2.2)**. That takes an estimated **2,650 CPU-hours** for a full run today to about **1,300 CPU-hours**. The CI covers sampling error only. If the unmeasured costs in change 2 come in well above what I assumed, the combined speedup falls to about 1.8×.
+Together they take an estimated **2,650 CPU-hours** for a full points run today to about **660 CPU-hours (CI 560–770)**, about **4.0×**. A full word-count run goes from 1,765 to about 366 CPU-hours, about 4.8×. The CIs cover sampling error only.
+
+Change 3 is numbered last because it came last, but it is applied before change 2 here. The index was measured with #196 in place, so its gain is the gain on top of faster bounding.
 
 ## How the estimates were made
 
@@ -63,6 +66,26 @@ Peak RAM comes at the end of the tree build, when the path list (about 35% of pe
 
 Nothing changes in the breaker. Board IDs already support per-cell-type buckets (the `corner:` syntax). The work is generating the canonical task list for the new class string.
 
+## Change 3: faster `OrderlyBound`, merges and tree building (#196)
+
+Profiling a medium class showed `OrderlyBound` taking 62% of the time, mostly stalled on cache misses, with force and merge taking 30%. #196 makes targeted changes to all three phases:
+- `OrderlyBound` keeps a running total of pending bounds instead of reading every pushed child, and skips letters that can't reach the cutoff with one comparison.
+- Merges compute the merged bound from both sides' bounds and never read pass-through children.
+- Tree building writes children straight into nodes instead of allocating on the heap.
+
+Results are unchanged: per class, `n_force`, `n_bound`, `boards_to_test` and failures match exactly, and hashes of every forced bound and `orderly_bound` result are identical.
+
+| Stratum | Merged corners | + #196 | Speedup |
+|---|---|---|---|
+| Points, light | 1,359 CPU-h | 619 | 2.20× |
+| Points, heavy | 340 | 165 | 2.06× |
+| **Points, overall** | 1,699 | **784** | **2.17×** (CI 2.03–2.32) |
+| Words, overall | 788 | 556 | 1.43× (CI 1.35–1.52) |
+
+Word mode gains less because its heavy classes spend most of their time testing boards, which #196 doesn't change.
+
+**The switchover was re-tuned** after #196, on the same sample. Raising it is clearly worse: points at 8,000 is 0.71× (CI 0.65–0.77) of the speed at 6,000, and words at 2,000 is 0.82× (0.74–0.89) of the speed at 1,500. Choosing the switchover per class would gain only 1–3%. Keep 6,000 for points and 1,500 for words.
+
 ## Change 2: index-based dedup when forcing
 
 ### The idea
@@ -71,88 +94,82 @@ For a given word, if path A uses a strict subset of path B's (cell, letter) pair
 
 This proposal finds the same drops without the list. The set of pairs that A has and B lacks (B's *guard*) must all be forced to A's letters before B can be dropped. Forcing follows split order, so the guard becomes true at a known depth.
 
-1. **Build an index once per class.** Use the path list the builder already holds, before it is freed. Group paths by word with a counting sort on word ID. Record every guard → B entry whose guard lies in the first two split cells. Store the entries in a small trie keyed by split order.
-2. **Look up drops when forcing.** When `orderly_force_cell` fixes cell 5 or 6 to a letter, look up the entries whose guards just became true. Build a subtraction tree from their B paths and subtract it from the forced tree, as #189 does.
+1. **Build an index once per class.** Use the path list the builder already holds, before it is freed. Group paths by word with a counting sort on word ID. For each word, record every (guard → B) entry whose guard lies in the first two split cells. Entries are stored in arrays keyed by the guard's letters on those two cells.
+2. **Subtract drops when forcing.** When the breaker forces the first or second split cell to a letter, it looks up the entries whose guards just became true and subtracts their B paths from the forced tree. The subtraction copies the nodes it changes, because forced trees share subtrees with their parent.
 
-### Evidence that it is faster
-
-**The breaking gain is measured.** Building each child two cells deep with `dedup=True` gives the same bounds this index produces. Across the weighted 28-group sample of merged-corner classes:
-- forcing plus bounding is **1.69× faster**;
-- the heaviest class went from 1,664s to 620s of breaking;
-- candidate boards fell from 37.7M to 0.7M.
-
-On the integration class, it flags the same 12 boards as the baseline. Exhaustive checks on small classes found every board's real score ≤ its dedup bound ≤ its plain bound.
-
-On its own, getting those children by rebuilding them was a net loss across typical classes (0.69×), because 144 rebuilds per class cost more than the gain. The index removes the rebuilds.
-
-**The index is exact, small and fast.** I prototyped it in C++ on four merged-corner classes with 9.6M–29.3M paths:
-
-| | Measured |
-|---|---|
-| Correctness | Reproduced the dedup builder's drops exactly in all 288 depth-2 children checked |
-| Size | 3.4M–14.9M entries, 20–90 MB |
-| Lookup, all depth-2 children of a class | 0.7–1.4s, vs 20–41s to dedup the full lists (25–60× faster) |
-| Build | 7–18s per class (≈0.6 µs per path, about 1.2× a root tree build) |
-| Grouping by word | Counting sort 0.08–0.25s, vs 0.68–2.31s for a comparison sort |
-
-**Deciding which children to dedup isn't needed.** Per-child timings on six classes show that a child's forced bound predicts its dedup saving very well (rank correlation 0.96–0.99). But once dedup costs index lookups rather than rebuilds, deduping every depth-2 child is close to optimal.
-
-### Projected speedup
-
-The model: per class, today's build time, plus the measured depth-2 dedup breaking time, plus the index build (0.6 µs per path), plus 0.34 µs per dropped path. Of that last figure, 0.04 µs (the lookup) is measured; the 0.3 µs subtraction is assumed, at tree-build speed. The index applies only to classes with at least 15M paths.
-
-| Applied to | Speedup over change 1 alone | Light | Heavy |
-|---|---|---|---|
-| Classes ≥ 15M paths | **1.28×** (CI 1.21–1.35) | 1.20× | 1.72× |
-| All classes | 1.22× (CI 1.13–1.30) | 1.13× | 1.72× |
-| Ceiling: dedup at zero cost | 1.59× | | |
-
-The 15M threshold was chosen on the same sample it is scored on, so 1.28× is slightly optimistic. Thresholds from 10M to 20M all give 1.26–1.28×.
-
-### What is not yet measured
-
-- **The subtraction cost.** If it is 3× my assumption (1.0 µs per drop), change 2 gives 1.18× instead of 1.28×.
-- **Breaking speed on forced-then-subtracted trees.** These have the same bounds as freshly built dedup children, but their shape may differ. If breaking is 10% slower on them, the result is 1.22×.
-- **Going deeper than two cells.** #187's bounds keep improving at three cells (for example 20,057 → 12,905). That is possible upside beyond the 1.59× ceiling, but it is not in the estimate.
-
-### Memory
-
-- **Index:** 6 bytes per entry, 20–90 MB.
-- **Dropped paths:** compact 16-byte records (word ID, cell mask, letters) of the paths the index references, 70–260 MB.
-- **Total:** about 0.1–0.35 GB per worker, kept for the life of the class. The index is built from the list the builder already holds, so there's no second copy, though the peak grows by about that much. That is roughly +7% on the 5 GB budget from change 1.
-
-For comparison, #189 keeps the whole path list: 0.4–1.2 GB on these classes and about 1.8 GB on the largest merged class, on top of the tree.
+The result has the same bounds as building the child from scratch with `dedup=True`, without the rebuild. That rebuild was the problem with the earlier approach: getting deduped children by rebuilding all 144 of them was a net loss (0.69×).
 
 ### Implementation
 
-1. In the C++ builder, build the index from the path list before freeing it.
-2. Write a guard trie keyed by split order (cells 5 and 6 for 4x4).
-3. Add a subtraction step in `orderly_force_cell` for depths 1–2. #189's subtraction code can be reused.
-4. Add a `--dedup_min_paths` threshold to `break_all`.
+It's on this branch. `--dedup_min_paths N` builds the index for classes with at least N word paths. The default is 20,000,000, and 0 turns it off.
+- `cpp/dedup_index.h` holds the index and the subtraction.
+- `OrderlyTreeBuilder::BuildDedupIndex` builds it from the builder's path list.
+- `HybridTreeBreaker.force_and_filter` calls `subtract` after forcing each of the two guard cells.
 
-This is less code than #189: no kept list, no re-sort and no scan.
+Getting it exactly right took several refinements over the prototype:
+- the same path can appear twice in the list, and those copies must not be dropped;
+- equal-core paths need a consistent tie-break;
+- the index is keyed by guard letters, not by both cells' letters, so drops that need only the first cell happen at depth 1.
 
-### Validation before a full run
+### Evidence that it is correct
 
-1. On sample classes, check that each child's bound and score equal the dedup builder's (`build_tree(dedup=True)` with both cells fixed). The 288-child prototype check can be reused.
-2. Run the integration test and check that it flags the same 12 boards.
-3. Re-run the 28-group sample. That replaces the modeled subtraction cost with a measurement and confirms the combined estimate before committing ~1,300 CPU-hours.
+- **Bounds:** on two classes (one in both modes), every one of the 220 depth-1 and depth-2 children has exactly the bound of a tree rebuilt with both cells fixed and `dedup=True`.
+- **Whole-class breaks:** in breaks of three class/mode pairs, all 5,750 `orderly_bound` calls returned the same boards and scores as a break that rebuilds the deduped children. That includes 322 candidate boards.
+- **Failures:** in all 56 sampled runs (28 classes, two modes), the index reported exactly the same failures as the run without it.
+- **Integration class:** it flags the same boards and tests 1,038 candidate boards instead of 2,084.
+- **Tripwires:** subtraction throws if a path is missing from the tree or a node's points would go negative. Neither happened in any run.
+
+### Evidence that it is faster
+
+Measured on the same 28-group weighted sample, with #196 in place, at switchovers 6,000 (points) and 1,500 (words):
+
+| Index used for | Points CPU-h | Speedup over #1 + #3 | Words CPU-h | Speedup over #1 + #3 |
+|---|---|---|---|---|
+| No classes | 784 | 1.00× | 556 | 1.00× |
+| All classes | 703 | 1.12× (CI 1.04–1.19) | 441 | 1.26× (1.01–1.56) |
+| Classes ≥ 10M paths | 679 | 1.15× (1.09–1.22) | 411 | 1.35× (1.09–1.68) |
+| Classes ≥ 15M paths | 658 | 1.19× (1.14–1.26) | 376 | 1.48× (1.20–1.84) |
+| **Classes ≥ 20M paths** | **659** | **1.19×** (1.13–1.25) | **366** | **1.52×** (1.23–1.89) |
+| Best choice per class (oracle) | 656 | 1.20× | 358 | 1.55× |
+
+- **Why a threshold:** building the index takes 0.37 µs per path, about 1.3× a root tree build. Small classes don't break long enough to earn that back.
+  - In points mode, the per-class speedup is 0.64–0.94× below 17M paths, 1.0–1.1× at 19–24M, and 1.3–1.7× above 40M (4.0× on the largest class).
+  - In word mode it is 0.42–0.74× below 17M and 1.5–15× above 36M.
+  - At 20M, both modes are within 1% of the oracle. The threshold was chosen on the same sample it is scored on, so the gain is slightly optimistic. 15M and 20M differ by under 3%.
+- **Where it helps:** candidate boards fall from 37.7M to 0.72M in points mode and from 152M to 3.2M in word mode. In points mode, the heavy stratum falls from 165 to 99 CPU-hours (1.67×) and the light stratum from 619 to 560 (1.11×). After #196, bounding is only about a fifth of a light class's time, so there is less for the index to save there.
+- **Subtraction is cheap:** 0.21–0.22 µs per dropped path, including the lookup. The proposal had assumed 0.34 µs. There are about 0.75 drops per path in the class.
+- **Switchover with the index:** 6,000 and 1,500 are still best. With the index on every class:
+  - points: 0.67× at 4,500 and 0.80× at 8,000;
+  - words: 0.84× at 1,250 and 1.12× at 2,000, against 1.26× at 1,500.
+  - A few runs at 4,500, 8,000 and 1,250 hit the time cap, so those figures are upper bounds.
+
+The pre-implementation projection was 1.28× for points and 1.39× for words, on top of change 1 alone. The points gain came in lower because #196 already made bounding, which the index speeds up, much cheaper. The word-mode gain came in higher because it comes mostly from testing fewer boards, which #196 doesn't touch.
+
+### Memory
+
+- **Index:** 63–578 MB on the sampled classes, kept for the life of the class. It holds each droppable path's remaining (cell, letter) pairs, its points and its letters on the two guard cells, plus 4 bytes per entry.
+- **Peak RSS:** the highest in the sample rose from 3.85 to 4.68 GB in points mode, and from 3.97 to 4.37 GB in word mode. The index is built while the builder's path list is still in memory, so it adds to the build peak.
+- **Budget:** change 1's 5 GB per worker plus the largest index gives about 5.5 GB per worker. The sample's measured peaks stayed under 4.7 GB.
+
+For comparison, #189 keeps the whole path list: 0.4–1.2 GB on these classes and about 1.8 GB on the largest merged class, on top of the tree.
+
+### Not yet tried
+
+**Going deeper than two cells.** #187's bounds keep improving at three cells (for example 20,057 → 12,905). The same index design extends to a third guard cell, at the cost of a larger index.
 
 ## Overall estimate for a full 4x4 run
 
-| Configuration | CPU-hours (this machine) | Speedup vs today | 90% CI |
+| Configuration | CPU-hours (this machine) | 90% CI | Speedup vs today |
 |---|---|---|---|
-| Today (two corner buckets) | ~2,650 (CI 2,370–2,960) | 1.00× | |
-| + Change 1 (merged corners) | ~1,700 | 1.56× | 1.42–1.74× |
-| + Change 2 (index dedup, ≥15M paths) | **~1,300** | **2.04×** | 1.91–2.20× |
+| Today (two corner buckets) | ~2,650 | 2,370–2,960 | 1.00× |
+| + Change 1 (merged corners) | ~1,700 | 1,380–2,050 | 1.56× |
+| + Change 3 (#196) | ~784 | 650–930 | 3.4× |
+| + Change 2 (index dedup, ≥20M paths) | **~660** | 560–770 | **4.0×** |
 
-- **Sensitivity of the combined figure:**
-  - 1.94× if breaking on subtracted trees is 10% slower;
-  - 1.87× if subtraction costs 3× my assumption;
-  - 1.78× if both happen.
-- **The hours are this machine's core-hours**, at 3 concurrent workers on Apple performance cores. Cloud vCPUs are usually slower per core, so scale by your own ratio. The 2.0× ratio should carry over better than the absolute hours.
+- **The per-step ratios are paired** on the same 28 groups (see the summary for their CIs). The cumulative ratios against today chain those steps, so treat them as approximate.
+- **The hours are this machine's core-hours**, at 3 concurrent workers on Apple performance cores. Cloud vCPUs are usually slower per core, so scale by your own ratio. The ratios should carry over better than the absolute hours. #196's gains come from fewer cache misses and less allocation, which should help on x86 and Graviton as well, though by how much is unmeasured.
 - **For reference,** the historical full runs took 22,800 CPU-hours (ENABLE, older code), 9,049 (NASPA) and 7,716 (OSPD5). Those runs differ in code version and word list, so they aren't comparable to the numbers above. They do show that current code is about 8–9× faster than the old ENABLE run.
-- **Wall-clock time:** on 64 workers at this machine's per-core speed, ~1,300 CPU-hours is about 20 hours. With 5.4 GB per worker (5 GB plus the index), that needs about 350 GB of RAM in total, or about 160 GB with split-first builds turned on for the largest classes.
+- **Wall-clock time:** on 64 workers at this machine's per-core speed, ~660 CPU-hours is about 10 hours. With 5.5 GB per worker, that needs about 350 GB of RAM in total, or less with split-first builds turned on for the largest classes.
 
 ## Cost on EC2 spot instances
 
@@ -172,13 +189,14 @@ Spot prices are from instances.vantage.sh on 2026-12-20. The region isn't stated
 |---|---|---|---|---|
 | Today's code | 2,650 | 5,300 | $99 ($75–150) | $238 |
 | + merged corners | 1,700 | 3,400 | $64 ($48–96) | $153 |
-| + index dedup | 1,300 | 2,600 | $49 ($37–73) | $117 |
+| + #196 | 784 | 1,570 | $29 ($22–44) | $70 |
+| + index dedup | 660 | 1,320 | $25 ($19–37) | $59 |
 
 - **Overhead:** add about 10% for spot interruptions and the idle tail. Tasks are single classes, at most about an hour in the cloud, so an interruption loses at most one partial class.
-- **Wall-clock time:** about 10 hours on four m8g.16xlarge, or 41 hours on one.
+- **Wall-clock time:** about 5 hours on four m8g.16xlarge, or 21 hours on one.
 - **For comparison,** the ENABLE run cost about $1,200 for about 23,000 GCP vCPU-hours.
 - **Before a full run,** spend $1–2 benchmarking a few pilot classes on one m8g spot instance. That pins down the per-core penalty and checks the arm64 build.
-- **What this means for the proposal:** at these prices, change 2 saves about $15 per run. Its case rests on wall-clock time and on repeated runs (other word lists or cutoffs), not on cost.
+- **What this means for the proposal:** at these prices, the whole stack saves about $75 per points run, and the index alone about $5. The index's case in points mode rests on wall-clock time and on repeated runs (other word lists or cutoffs), not on cost. In word mode it cuts a third of the run.
 
 ## The same changes when maximizing word count
 
@@ -199,12 +217,13 @@ To find the 4x4 board with the most words, score every word 1 point (lengths 3 a
 |---|---|---|---|
 | Today's code (two-bucket corners) | 1,765 | 1,600–1,945 | — |
 | + merged corners | 788 | 640–955 | 2.24× (2.01–2.54) |
-| + index dedup | 566 | 490–645 | 3.12× (2.83–3.48) |
+| + #196 | 556 | 430–705 | 3.2× |
+| + index dedup (≥20M paths) | **366** | 310–430 | **4.8×** |
 
-- **Compared with points mode,** word mode costs 0.67× as much under today's scheme (CI 0.62–0.72). Both changes help more here. Corner merging gives 2.24× vs 1.56×, and index dedup 1.39× (1.18–1.65) vs 1.28×.
+- **Compared with points mode,** word mode costs 0.67× as much under today's scheme (CI 0.62–0.72). Corner merging gives 2.24× vs 1.56×, and the index 1.52× (1.23–1.89) vs 1.19×. #196 helps less: 1.43× vs 2.17×.
 - **Why the heavy classes gain so much from dedup:** in word mode the heaviest classes spend most of their time testing individual boards. Class 104066 tests 103M boards in merged mode and 1.3M with dedup, and its projected time falls from 2,943 s to 255 s. The two validation classes spent 89–93% of their four hours testing over 530M boards each. In the heavy stratum, dedup cuts the estimate from 273 to 84 CPU-hours. In the light stratum it barely matters: 515 to 481.
-- **Memory:** at most 4.8 GB per worker for merged classes in the sample, 2.7 GB for two-bucket siblings and 0.95 GB with split-first dedup. This is about the same as points mode.
-- **The index projection** reuses the points-mode cost model: 0.6 µs per path and 0.34 µs per dropped path. Its costs depend on tree shape, not scores, so it should carry over. Two base runs had their tree-build wall time inflated by system sleep. For those I used the 0.48 µs/path rate measured on the 26 clean runs.
+- **Memory:** at most 4.8 GB per worker for merged classes in the sample before #196, 2.7 GB for two-bucket siblings and 0.95 GB with split-first dedup. With #196 and the index, the highest peak in the sample was 4.37 GB.
+- **With the index,** heavy classes test 1.3M boards instead of 103M (class 104066), and the heavy stratum falls from 229 to 60 CPU-hours. The light stratum barely changes: 328 to 307.
 
 **Cost on EC2,** m8g spot at $0.0188/vCPU-hour. The per-core penalty is 2×, and the dollar ranges are for penalties of 1.5–3×.
 
@@ -212,7 +231,8 @@ To find the 4x4 board with the most words, score every word 1 point (lengths 3 a
 |---|---|---|---|---|
 | Today's code | 3,530 | $66 ($50–100) | $158 | 14 h |
 | + merged corners | 1,580 | $30 ($22–44) | $71 | 6 h |
-| + index dedup | 1,130 | $21 ($16–32) | $51 | 4.5 h |
+| + #196 | 1,110 | $21 ($16–31) | $50 | 4.3 h |
+| + index dedup | 730 | $14 ($10–21) | $33 | 2.9 h |
 
 Add about 10% for interruptions and the idle tail, as for the points run.
 
@@ -225,7 +245,7 @@ Add about 10% for interruptions and the idle tail, as for the points run.
 
 Board testing is about 1% of the light stratum's time, but 38–50% of the heavy stratum's. With dedup it drops below 1% overall. A faster board evaluator, such as the compact trie in #142 (3–4% faster scoring), would save under 1% of a full run. Cutting the number of boards tested matters far more.
 
-**Open item: the switchover in heavy classes.** Without dedup, the heaviest word-mode classes are dominated by board testing. A lower switchover (more forcing) for classes with large path counts might recover some of what dedup gains. I haven't tested this. With dedup in place, it matters much less.
+**The switchover in heavy classes.** Board testing dominated the heaviest word-mode classes before the index. With the index in place, a lower switchover is slower overall (0.84× at 1,250), so 1,500 stays.
 
 ## Considered and not proposed
 
@@ -239,6 +259,7 @@ Board testing is about 1% of the light stratum's time, but 38–50% of the heavy
 | Relaxed decision diagrams | 2–2.5× slower than the tuned baseline at 4x4; up to ~10 GB | Each state is a whole tree; needs structure sharing first. |
 | Eliminating rare letters by swap arguments | Dropping q, z, x, j: 1.32×, minus about 20% for the lower cutoff | Net gain small. The larger JPA14 alphabet (6.9×) isn't provable cheaply. |
 | Raising the cutoff | Cutoff 5500 still costs 68% of the 3500 run | Most cost is per class, not near-optimal boards. |
+| Raising the switchover after #196 | Points 8,000: 0.71×; words 2,000: 0.82× | Forcing shrinks trees by merging subtrees, while `OrderlyBound`'s cost grows quickly with tree size. Per-class switchovers gain only 1–3%. |
 | Merging one edge or center cell's 3 buckets (on top of change 1) | Light classes: edge 1.07× (CI 1.05–1.09), center 1.03× (1.02–1.04). Gain falls to 1.02–1.03× for the heaviest light classes | RAM up about 1.55× per merged cell (max 1.9×). Tree building is only 11–12% of a merged-corner class, so little fixed cost is left to amortize. |
 
 ## Data and scripts
@@ -253,7 +274,12 @@ The scratchpad can be wiped, so copy anything you want to keep.
   - `dedup_proto.cc` is the index prototype, with output in `proto_*.txt`.
   - `per_child.ndjson` holds the per-child timings and `bench_typical.ndjson` the sample timings.
   - `index_estimate.py` produces the projection.
-- **Combined totals:** /private/tmp/claude-501/s/898220333544/scratchpad/proposal_numbers.py
+- **Change 3 and the switchover sweep:** /private/tmp/claude-501/s/898220333544/scratchpad/sweep/
+  - `runs.ndjson` holds the timings and `analyze_sweep.py` the estimate.
+- **Change 2 as implemented:** /private/tmp/claude-501/s/898220333544/scratchpad/idxsweep/
+  - `runs.ndjson` holds the timings (index on every class), and `analyze.py` the estimates and thresholds.
+  - The correctness checks are in /private/tmp/claude-501/s/898220333544/scratchpad/idx/.
+- **Combined totals:** /private/tmp/claude-501/s/898220333544/scratchpad/proposal_numbers.py (before #196) and /private/tmp/claude-501/s/898220333544/scratchpad/stack_numbers.py (per-step ratios with #196 and the index)
 - **Word mode:** /private/tmp/claude-501/s/898220333544/scratchpad/wordy/
   - `src/` is commit 69115a9 with `kWordScores` and Python `SCORES` set to 1 for lengths 3 and up.
   - `run_words.py` is the runner, and `runs/main.ndjson` holds the results. `runs/cal.ndjson` holds the switchover calibration.
