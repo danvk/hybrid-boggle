@@ -313,7 +313,7 @@ class HybridTreeBreaker:
         index = self.index_
         letter0 = None
         if index and cell == index.cell(1):
-            letter0 = next((l for c, l in choices if c == index.cell(0)), None)
+            letter0 = next((x for c, x in choices if c == index.cell(0)), None)
 
         self.details_.n_force += 1
         choices.append(None)
