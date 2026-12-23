@@ -144,9 +144,10 @@ class HybridTreeBreaker:
         of max_paths. If dedup is set, trees built with some cells fixed drop paths
         that are dominated by another path for the same word (C++ only).
 
-        If index_min_paths > 0, trees with at least this many word paths get a
-        DedupIndex (C++ only). Forcing the first two cells then drops the paths that
-        dedup would have dropped, without rebuilding the tree.
+        If index_min_paths > 0, trees with at least this many word paths and no
+        single-letter cells get a DedupIndex (C++ only). After the first two cells in
+        the split order are forced, it drops the paths that dedup would have dropped,
+        without rebuilding the tree.
         """
         self.etb = etb
         self.boggler = boggler
@@ -325,11 +326,8 @@ class HybridTreeBreaker:
                 letter,
                 arena,
             )
-            if subtree and index:
-                if cell == index.cell(0):
-                    subtree = index.subtract(subtree, letter, -1, arena)
-                elif letter0 is not None:
-                    subtree = index.subtract(subtree, letter0, letter, arena)
+            if subtree and letter0 is not None:
+                subtree = index.subtract(subtree, letter0, letter, arena)
             self.details_.secs_by_level[level] += time.time() - start_s
 
             # subtree can be empty on truly dead-end paths

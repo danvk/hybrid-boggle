@@ -60,8 +60,8 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
    * only drops paths when some cells have a single letter.
    *
    * If index_min_paths > 0 and the board has at least that many word paths, this also
-   * builds a DedupIndex for the first two cells in the split order with more than one
-   * letter. Retrieve it with TakeDedupIndex().
+   * builds a DedupIndex for the first two cells in the split order, provided every cell
+   * has more than one letter. Retrieve it with TakeDedupIndex().
    */
   const SumNode* BuildTree(
       EvalNodeArena& arena,
@@ -659,18 +659,15 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
 ) {
   auto start = chrono::high_resolution_clock::now();
   constexpr int kPathBytes = 2 * M * N;
-  const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
-  int guard[2];
-  int num_guard = 0;
-  for (int i = 0; i < M * N && num_guard < 2; i++) {
-    int cell = split_order[i];
-    if (bd_[cell][1] != '\0') {
-      guard[num_guard++] = cell;
+  // With a single-letter cell, a word's paths can have different lengths, and the
+  // search for A below would miss some.
+  for (int cell = 0; cell < M * N; cell++) {
+    if (bd_[cell][0] == '\0' || bd_[cell][1] == '\0') {
+      return nullptr;
     }
   }
-  if (num_guard < 2) {
-    return nullptr;
-  }
+  const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
+  const int guard[2] = {split_order[0], split_order[1]};
   auto index = make_unique<DedupIndex>(
       guard[0], strlen(bd_[guard[0]]), guard[1], strlen(bd_[guard[1]])
   );
@@ -697,16 +694,15 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
 
   // A path's core is its pairs without the guard cells. Path A lets B be dropped if
   // A's core is a subset of B's and they agree on any guard cell they both use. Once
-  // A's other guard pairs are forced, A's remaining pairs are a subset of B's. If the
-  // cores are equal, the remaining pairs may be equal too; then the path that is
-  // shorter after forcing cell0 (then the earlier one) is kept, so that depth-1 and
-  // depth-2 drops never remove both.
+  // both guard cells are forced to letters compatible with A and B, A's remaining pairs
+  // are a subset of B's. If the cores are equal, the remaining pairs are equal too;
+  // then the earlier path is kept. The guard for the entry is A's letters on the guard
+  // cells B doesn't use.
   struct Core {
     array<uint8_t, kPathBytes> core;
     uint32_t i;
     int8_t f[2];
     uint8_t len;
-    uint8_t d1_len;
   };
   auto core_less = [](const Core& a, const Core& b) {
     int c = memcmp(a.core.data(), b.core.data(), kPathBytes);
@@ -729,7 +725,7 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
     }
     group.clear();
     bool any_guard = false;
-    uint32_t lens = 0;
+    int word_len = -1;
     for (uint32_t k = g0; k < g1; k++) {
       uint32_t i = by_word[k];
       const auto& p = words[i].path;
@@ -750,10 +746,12 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
           n++;
         }
       }
+      if (word_len >= 0 && full != word_len) {
+        throw logic_error("BuildDedupIndex: paths of one word have different lengths");
+      }
+      word_len = full;
       c.len = n;
-      c.d1_len = full - (c.f[0] >= 0);
       any_guard |= c.f[0] >= 0 || c.f[1] >= 0;
-      lens |= 1u << full;
       group.push_back(c);
     }
     if (!any_guard) {
@@ -772,14 +770,13 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
         ),
         group.end()
     );
-    // If all paths have the same number of cells, A's core can only be smaller than
-    // B's by as many guard pairs as A has and B lacks.
-    bool same_len = std::popcount(lens) == 1;
-
+    // All paths have the same number of cells, so A's core is smaller than B's by r,
+    // the number of guard cells A uses and B doesn't. If B uses no guard cell, A and B
+    // with equal cores would be the same path.
     for (const Core& b : group) {
       int fb = (b.f[0] >= 0) + (b.f[1] >= 0);
-      int max_r = min<int>(b.len, same_len ? 2 - fb : 3);
-      int min_r = (same_len && fb == 0) ? 1 : 0;
+      int max_r = min<int>(b.len, 2 - fb);
+      int min_r = fb == 0 ? 1 : 0;
       guards.clear();
       for (int r = min_r; r <= max_r; r++) {
         // Visit each set of r core pairs to remove (Gosper's hack).
@@ -795,8 +792,7 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
           auto it = lower_bound(group.begin(), group.end(), key, core_key_less);
           for (; it != group.end() && it->core == key; ++it) {
             const Core& a = *it;
-            if (r == 0 && (a.i == b.i || a.d1_len > b.d1_len ||
-                           (a.d1_len == b.d1_len && a.i > b.i))) {
+            if (r == 0 && a.i >= b.i) {
               continue;
             }
             if ((a.f[0] >= 0 && b.f[0] >= 0 && a.f[0] != b.f[0]) ||

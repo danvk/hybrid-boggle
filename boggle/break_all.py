@@ -286,7 +286,7 @@ def main():
         default=20_000_000,
         help="For classes with at least this many word paths, build an index of word "
         "paths that become dominated by another path for the same word once the first "
-        "two cells are forced, and drop them when forcing those cells. This gives the "
+        "two cells are forced, and drop them after forcing those cells. This gives the "
         "same tighter bounds as --dedup without rebuilding trees, at the cost of building "
         "the index. Below about 20M paths, building the index costs more than it saves. 0 turns it off. Requires C++.",
     )

@@ -19,20 +19,22 @@ using namespace std;
  * Word paths that can be dropped once the first two cells in the split order are
  * forced.
  *
- * Once some cells are forced, a path B of a word can be dropped if another path A of
- * the same word uses a subset of B's remaining (cell, letter) pairs: any board with B
- * also has A, and the word only scores once. (If the remaining pairs are equal, one of
- * the two is kept.) Forcing doesn't drop these paths on its own, but building a tree
- * with those cells fixed and dedup=true does.
+ * Once cell0=l0 and cell1=l1 are forced, a path B of a word can be dropped if another
+ * path A of the same word, also compatible with l0 and l1, uses a subset of B's
+ * remaining (cell, letter) pairs: any board with B also has A, and the word only scores
+ * once. If the remaining pairs are equal, the earlier of the two paths is kept. Forcing
+ * doesn't drop these paths on its own, but building a tree with those cells fixed and
+ * dedup=true does.
  *
  * The index is built once from the class's full list of word paths. Each entry says
- * "drop path B once these guard letters are forced." Subtract() removes the paths whose
- * guards have just been satisfied from a forced tree, without rebuilding it. The result
- * has the same bound as a tree built from scratch with dedup.
+ * "drop path B once these guard letters are forced." Subtract(tree, l0, l1) removes
+ * those paths from the tree forced to cell0=l0 and then cell1=l1. The result is the
+ * same tree as one built from scratch with those cells fixed and dedup=true. Nothing
+ * is dropped after only cell0 is forced.
  *
- * The guard cells are the first two cells in the split order with more than one letter.
- * Subtract(tree, l0, -1) applies to the tree forced to cell0=l0. Subtract(tree, l0, l1)
- * applies to that result after it has been forced to cell1=l1.
+ * The guard cells are the first two cells in the split order. The index is only built
+ * when every cell has more than one letter, so all paths of a word have the same
+ * length.
  */
 class DedupIndex {
  public:
@@ -59,7 +61,6 @@ class DedupIndex {
   double SubtractSecs() const { return subtract_s_; }
   uint64_t NumSubtracted() const { return num_subtracted_; }
 
-  // l1 = -1 means only cell0 has been forced.
   const SumNode* Subtract(const SumNode* tree, int l0, int l1, EvalNodeArena& arena);
 
   // Building the index. Pairs are (cell + 1, letter + 1), in split order, with the
@@ -95,7 +96,7 @@ class DedupIndex {
   void NextStamp();
 
   struct Drop {
-    array<uint8_t, 2 * MAX_CELLS + 2> path;
+    array<uint8_t, 2 * MAX_CELLS> path;
     uint16_t points;
   };
   SumNode* SubtractSum(
@@ -158,35 +159,25 @@ inline void DedupIndex::NextStamp() {
 inline const SumNode* DedupIndex::Subtract(
     const SumNode* tree, int l0, int l1, EvalNodeArena& arena
 ) {
+  if (l0 < 0 || l0 >= num_letters_[0] || l1 < 0 || l1 >= num_letters_[1]) {
+    throw invalid_argument("DedupIndex: both guard cells must be forced");
+  }
   auto start = chrono::high_resolution_clock::now();
+  // A path can be listed under several guards; the stamp collects it once.
   NextStamp();
   vector<uint32_t> drops;
-  // Marks paths whose guard is satisfied; collects them if collect is set.
-  auto visit = [&](int g0, int g1, bool collect) {
+  for (auto [g0, g1] : {pair{l0, l1}, {l0, -1}, {-1, l1}, {-1, -1}}) {
     int key = Key(g0, g1);
     for (uint32_t i = entry_offsets_[key]; i < entry_offsets_[key + 1]; i++) {
       uint32_t p = entry_paths_[i];
-      if (mark_[p] == stamp_) {
-        continue;
-      }
       const auto& b = guard_letters_[p];
-      if ((b[0] && b[0] != l0 + 1) || (l1 >= 0 && b[1] && b[1] != l1 + 1)) {
+      // If B's own guard letters weren't forced, forcing has already removed B.
+      if (mark_[p] == stamp_ || (b[0] && b[0] != l0 + 1) || (b[1] && b[1] != l1 + 1)) {
         continue;
       }
       mark_[p] = stamp_;
-      if (collect) {
-        drops.push_back(p);
-      }
+      drops.push_back(p);
     }
-  };
-  // Depth 1 drops paths whose guard only involves cell0. At depth 2, those have already
-  // been dropped, so only paths with a guard on cell1 are new.
-  bool depth2 = l1 >= 0;
-  visit(l0, -1, !depth2);
-  visit(-1, -1, !depth2);
-  if (depth2) {
-    visit(-1, l1, true);
-    visit(l0, l1, true);
   }
   if (drops.empty()) {
     return tree;
@@ -197,14 +188,8 @@ inline const SumNode* DedupIndex::Subtract(
     uint32_t p = drops[i];
     auto& d = paths[i];
     d.path.fill(0);
-    int k = 0;
-    // The pair for cell1 comes before all others in split order.
-    if (!depth2 && guard_letters_[p][1]) {
-      d.path[k++] = cells_[1] + 1;
-      d.path[k++] = guard_letters_[p][1];
-    }
     memcpy(
-        &d.path[k],
+        d.path.data(),
         &path_data_[path_offsets_[p]],
         path_offsets_[p + 1] - path_offsets_[p]
     );

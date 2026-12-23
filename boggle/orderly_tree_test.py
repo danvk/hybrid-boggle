@@ -331,51 +331,96 @@ def test_build_dedup():
     assert dedup_scores != plain_scores
 
 
-def test_dedup_index():
-    dims = (3, 3)
-    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python=False)
-    board = "lnrsy chkmpt lnrsy aeiou aeiou aeiou bdfgjvwxz lnrsy e"
-    cells = board.split(" ")
-    assert otb.parse_board(board)
-    arena = otb.create_arena()
-    root = otb.build_tree(arena, index_min_paths=1)
-    index = otb.take_dedup_index()
+def tree_shape(node):
+    """Everything about a tree that matters for bounds and scores, as nested tuples."""
+    if node is None:
+        return None
+    return (
+        node.points,
+        node.bound,
+        tuple(
+            (
+                cell,
+                choice.bound,
+                choice.child_letters,
+                tuple(map(tree_shape, choice.get_children())),
+            )
+            for cell, choice in sorted(node.children.items())
+        ),
+    )
+
+
+def random_class(rng: random.Random, num_cells: int, c0: int, c1: int) -> list[str]:
+    """A class with 2-4 letters on every cell. The first two cells in the split order
+    often share letters, which gives paths of one word through either of them."""
+    pool = "aeiorstnldcmpbghk"
+    cells = [
+        "".join(sorted(rng.sample(pool, rng.randint(2, 4)))) for _ in range(num_cells)
+    ]
+    if rng.random() < 0.5:
+        cells[c1] = cells[c0]
+    return cells
+
+
+@pytest.mark.parametrize("scoring", ["points", "words"])
+@pytest.mark.parametrize(
+    "dims, dict_file, num_classes",
+    [
+        ((3, 3), "testdata/boggle-words-9.txt", 40),
+        ((3, 4), "wordlists/enable2k.txt", 15),
+        ((4, 4), "wordlists/enable2k.txt", 4),
+    ],
+)
+def test_dedup_index(scoring, dims, dict_file, num_classes):
+    """Forcing the first two cells and subtracting gives exactly the tree that you'd
+    build with those cells fixed and dedup=True."""
+    set_scoring(scoring)
+    try:
+        trie, otb = get_trie_otb(dict_file, dims, is_python=False)
+        ref_trie, ref_otb = get_trie_otb(dict_file, dims, is_python=False)
+        c0, c1 = SPLIT_ORDER[dims][:2]
+        rng = random.Random(f"{dims}{scoring}")
+        n_changed = 0
+        for _ in range(num_classes):
+            cells = random_class(rng, dims[0] * dims[1], c0, c1)
+            assert otb.parse_board(" ".join(cells))
+            arena = otb.create_arena()
+            root = otb.build_tree(arena, index_min_paths=1)
+            index = otb.take_dedup_index()
+            assert otb.take_dedup_index() is None
+            assert (index.cell(0), index.cell(1)) == (c0, c1)
+            with pytest.raises(ValueError):
+                index.subtract(root, 0, -1, arena)
+
+            for l0 in range(len(cells[c0])):
+                forced = root.orderly_force_cell(c0, l0, arena)
+                for l1 in range(len(cells[c1])):
+                    fixed = [*cells]
+                    fixed[c0] = cells[c0][l0]
+                    fixed[c1] = cells[c1][l1]
+                    assert ref_otb.parse_board(" ".join(fixed))
+                    ref_arena = ref_otb.create_arena()
+                    ref = ref_otb.build_tree(ref_arena, dedup=True)
+                    if forced is None:
+                        assert ref.bound == 0
+                        continue
+                    forced2 = forced.orderly_force_cell(c1, l1, arena)
+                    if forced2 is None:
+                        assert ref.bound == 0
+                        continue
+                    tree = index.subtract(forced2, l0, l1, arena)
+                    assert tree_shape(tree) == tree_shape(ref), (cells, l0, l1)
+                    n_changed += tree.bound < forced2.bound
+        assert n_changed > 0
+    finally:
+        set_scoring("points")
+
+
+def test_dedup_index_single_letter_cell():
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python=False)
+    assert otb.parse_board("lnrsy chkmpt lnrsy aeiou aeiou aeiou bdfgjvwxz lnrsy e")
+    otb.build_tree(otb.create_arena(), index_min_paths=1)
     assert otb.take_dedup_index() is None
-    c0, c1 = SPLIT_ORDER[dims][:2]
-    assert (index.cell(0), index.cell(1)) == (c0, c1)
-    assert index.num_entries() > 0
-
-    ref_otb = cpp_orderly_tree_builder(trie, dims)
-    rng = random.Random(0)
-
-    def check(tree, fixed: dict[int, int]):
-        fixed_cells = [*cells]
-        for cell, letter in fixed.items():
-            fixed_cells[cell] = cells[cell][letter]
-        assert ref_otb.parse_board(" ".join(fixed_cells))
-        ref_arena = ref_otb.create_arena()
-        ref = ref_otb.build_tree(ref_arena, dedup=True)
-        assert tree.bound == ref.bound
-        for _ in range(50):
-            choices = [rng.randrange(len(c)) for c in cells]
-            for cell, letter in fixed.items():
-                choices[cell] = letter
-            ref_choices = [0 if c in fixed else x for c, x in enumerate(choices)]
-            assert tree.score_with_forces(choices) == ref.score_with_forces(ref_choices)
-
-    n_dropped = 0
-    for l0 in range(len(cells[c0])):
-        forced = root.orderly_force_cell(c0, l0, arena)
-        t1 = index.subtract(forced, l0, -1, arena)
-        n_dropped += forced.bound - t1.bound
-        check(t1, {c0: l0})
-        for l1 in range(len(cells[c1])):
-            forced2 = t1.orderly_force_cell(c1, l1, arena)
-            t2 = index.subtract(forced2, l0, l1, arena)
-            n_dropped += forced2.bound - t2.bound
-            check(t2, {c0: l0, c1: l1})
-    assert n_dropped > 0
-    assert index.num_subtracted() > 0
 
 
 # Invariants:
