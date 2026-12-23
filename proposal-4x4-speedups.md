@@ -60,7 +60,7 @@ Peak RAM comes at the end of the tree build, when the path list (about 35% of pe
 
 - A merged class peaks at 1.1–1.5× its worst sibling in most groups, and 2.07× at worst (4.58 GB vs 2.21 GB).
 - Every merged class in the sample peaked **under 5 GB**. Forcing never went past the build peak. Plan for 5 GB per worker.
-- **If 5 GB per worker doesn't fit:** split-first builds (`--max_paths 20000000`, already on `split-first-build`) build one tree per letter of the first cell. They cut the peak 2.4–2.6× (for example 4.14 → 1.82 GB) at a cost of 2–6% more time on the classes they apply to.
+- **If 5 GB per worker doesn't fit:** split-first builds (`--max_paths 20000000`, already on `split-first-build`) build one tree per letter of the first cell. They cut the peak 2.4–2.6× (for example 4.14 → 1.82 GB) at a cost of 2–6% more time on the classes they apply to. Measured before change 2. A class that gets split this way doesn't get change 2's index, because its child boards have a single-letter cell. `--dedup` still drops paths in those builds, but only for the first cell.
 
 ### Implementation
 
@@ -178,9 +178,30 @@ The heaviest classes dominate the wall-clock time of a run, and a spot instance 
 
 For comparison, #189 keeps the whole path list: 0.4–1.2 GB on these classes and about 1.8 GB on the largest merged class, on top of the tree.
 
-### Not yet tried
+### Deduping deeper, or more selectively
 
-**Going deeper than two cells.** #187's bounds keep improving at three cells (for example 20,057 → 12,905). The same index design extends to a third guard cell, at the cost of a larger index.
+These are measurements, not proposals. To see what dedup at depth 3 or 4 would do, the breaker replaced each child at that depth with a tree rebuilt with those cells fixed and `dedup=True`. By the invariant above, that is exactly what an index at that depth would produce. Rebuild time is reported separately, so "free" means the gain from an index that cost nothing to use. Children are independent, so each threshold policy below was replayed from per-child timings.
+
+**Depth 3 helps the heaviest classes, in a few children.**
+
+| Class | Depth-2 index | + depth 3, free | + depth 3, rebuild where bound > T (best T) | Rebuild every child (depth-3 children only) |
+|---|---|---|---|---|
+| 162398 points | 1,963 s | 2.53× on depth-3 children (boards 51M → 15M) | ~1,010 s overall (1.94×), T ≈ 23,500, 64 of 384 children | 1.5× |
+| 58346 words | 1,302 s | 4.05× on depth-3 children (boards 39M → 6.8M) | ~476 s overall (2.7×), T ≈ 3,700, 46 of 280 children | 2.1× |
+| 104066 points | 228 s | 1.38× on depth-3 children | no gain (no T pays) | 0.52× |
+
+- In the two heavy classes, the top 20% of depth-3 children by bound held 96–98% of the savings and about a third of the rebuild cost. Their bounds also fell the most: 9–10%, against 4% overall.
+- A bound threshold came within 4% of an oracle that rebuilds exactly the children where it pays.
+- Failures matched in every run.
+
+**Depth 4 helps less, and needs a lower threshold.** Under the depth-3 children above T:
+- every depth-4 child's bound was below the depth-3 threshold, so the same T would rebuild nothing;
+- with a free index, depth 4 gave another 2.5× on those subtrees;
+- rebuilding above a lower threshold gave 1.75× (points, T ≈ 17,900) and 1.61× (words, T ≈ 3,060).
+
+That projects 162398 to about 755 s (2.6× over the depth-2 index alone) and 58346 to about 382 s (3.4×). The best threshold falls with depth: about 3.9× → 3.0× the switchover in points mode and 2.5× → 2.0× in word mode. These thresholds come from two classes.
+
+**At depth 2, a per-child threshold doesn't help.** On 8 medium classes (23.7–44.2M paths), subtracting only where a child's bound exceeds k × switchover gained at most 0–3% over subtracting everywhere, even with an oracle choosing children. Subtraction costs 2–11 s per class, and children where it lost time lost 0.2–1.7 s in total. The overhead that makes medium classes marginal is building the index (7–17 s, 10–17% of their time). That is a cost per class, which `--dedup_min_paths` already handles.
 
 ## Overall estimate for a full 4x4 run
 
@@ -202,7 +223,7 @@ Spot prices are from instances.vantage.sh on 2026-12-20. The region isn't stated
 
 | Instance (64 vCPU) | Memory | Spot $/hr | Spot $/vCPU-hr | Fits the memory budget? |
 |---|---|---|---|---|
-| m8g.16xlarge (Graviton4) | 256 GiB | $1.20 | $0.0188 | Yes, with split-first builds (`--max_paths`) for the largest classes |
+| m8g.16xlarge (Graviton4) | 256 GiB | $1.20 | $0.0188 | Yes, with split-first builds (`--max_paths`) for the largest classes, which then lose the index |
 | r8g.16xlarge (Graviton4) | 512 GiB | $1.42 | $0.0223 | Yes, as is |
 | c8g.16xlarge (Graviton4) | 128 GiB | $1.06 | $0.0166 | No: 2 GiB per vCPU is too tight |
 | m7a.16xlarge (AMD) | 256 GiB | $1.51 | $0.0236 | Yes, with split-first builds |
