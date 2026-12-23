@@ -95,7 +95,7 @@ For a given word, if path A uses a strict subset of path B's (cell, letter) pair
 This proposal finds the same drops without the list. The set of pairs that A has and B lacks (B's *guard*) must all be forced to A's letters before B can be dropped. Forcing follows split order, so the guard becomes true at a known depth.
 
 1. **Build an index once per class.** Use the path list the builder already holds, before it is freed. Group paths by word with a counting sort on word ID. For each word, record every (guard → B) entry whose guard lies in the first two split cells. Entries are stored in arrays keyed by the guard's letters on those two cells.
-2. **Subtract drops when forcing.** When the breaker forces the first or second split cell to a letter, it looks up the entries whose guards just became true and subtracts their B paths from the forced tree. The subtraction copies the nodes it changes, because forced trees share subtrees with their parent.
+2. **Subtract drops when forcing.** Once the breaker has forced both split cells, it looks up the entries whose guards are now true and subtracts their B paths from the forced tree. The subtraction copies the nodes it changes, because forced trees share subtrees with their parent.
 
 The result has the same bounds as building the child from scratch with `dedup=True`, without the rebuild. That rebuild was the problem with the earlier approach: getting deduped children by rebuilding all 144 of them was a net loss (0.69×).
 
@@ -104,17 +104,20 @@ The result has the same bounds as building the child from scratch with `dedup=Tr
 It's on this branch. `--dedup_min_paths N` builds the index for classes with at least N word paths. The default is 20,000,000, and 0 turns it off.
 - `cpp/dedup_index.h` holds the index and the subtraction.
 - `OrderlyTreeBuilder::BuildDedupIndex` builds it from the builder's path list.
-- `HybridTreeBreaker.force_and_filter` calls `subtract` after forcing each of the two guard cells.
+- `HybridTreeBreaker.force_and_filter` calls `subtract` after forcing the second guard cell.
 
-Getting it exactly right took several refinements over the prototype:
+The first version also dropped paths at depth 1, when only the first cell was forced. That needed extra cases and saved nothing measurable, so it was removed (see below). Two details remain:
 - the same path can appear twice in the list, and those copies must not be dropped;
-- equal-core paths need a consistent tie-break;
-- the index is keyed by guard letters, not by both cells' letters, so drops that need only the first cell happen at depth 1.
+- equal-core paths need a consistent tie-break.
+
+The index is built only when every cell has at least two letters, so all of a word's paths have the same length. A single-letter cell would break that, and the builder throws if it ever happens.
 
 ### Evidence that it is correct
 
-- **Bounds:** on two classes (one in both modes), every one of the 220 depth-1 and depth-2 children has exactly the bound of a tree rebuilt with both cells fixed and `dedup=True`.
-- **Whole-class breaks:** in breaks of three class/mode pairs, all 5,750 `orderly_bound` calls returned the same boards and scores as a break that rebuilds the deduped children. That includes 322 candidate boards.
+The invariant: after forcing both guard cells, the subtracted tree is identical to a tree built from scratch with those two cells fixed and `dedup=True`. It is identical node for node, not just in bound.
+- **Unit test:** `test_dedup_index` checks every depth-2 child against that rebuild on random 3x3, 3x4 and 4x4 classes, in both scoring modes. That is 1,109 children, 905 with drops and 177 with the same letter on both guard cells.
+- **Mutation testing:** each of five deliberate bugs in the index rules made the test fail. The bugs were: no unique pass, entries in both directions, no equal-core entries, no guard-compatibility check, no agreement on shared guard cells.
+- **4x4 classes:** the same structural check found no differences on all 420 depth-2 children of three merged-corner classes, two in both modes.
 - **Failures:** in all 56 sampled runs (28 classes, two modes), the index reported exactly the same failures as the run without it.
 - **Integration class:** it flags the same boards and tests 1,038 candidate boards instead of 2,084.
 - **Tripwires:** subtraction throws if a path is missing from the tree or a node's points would go negative. Neither happened in any run.
@@ -144,6 +147,28 @@ Measured on the same 28-group weighted sample, with #196 in place, at switchover
   - A few runs at 4,500, 8,000 and 1,250 hit the time cap, so those figures are upper bounds.
 
 The pre-implementation projection was 1.28× for points and 1.39× for words, on top of change 1 alone. The points gain came in lower because #196 already made bounding, which the index speeds up, much cheaper. The word-mode gain came in higher because it comes mostly from testing fewer boards, which #196 doesn't touch.
+
+**Dropping at depth 1 too** doesn't help. Against the depth-2-only index, on the 8 heavy sampled classes and the 2 slowest classes, in both modes:
+- Total time differs by under 1% (points 4,579 vs 4,615 s; words 2,268 vs 2,283 s).
+- Every class tests exactly the same boards.
+- Depth-2-only repeats some drops in each child (1.2–1.5× as many), which costs a few seconds per class.
+
+### The slowest classes
+
+The heaviest classes dominate the wall-clock time of a run, and a spot instance can be reclaimed mid-class. The index helps them most. These are the slowest and 13th-slowest union classes in the original run, with #196:
+
+| Class | Mode | Without index | With index | Speedup | Candidate boards |
+|---|---|---|---|---|---|
+| 162398 | points | 13,265 s | 1,907 s | 7.0× | 468M → 51M |
+| 58346 | points | 9,701 s | 1,053 s | 9.2× | 369M → 23M |
+| 58346 | words | > 18,000 s (stopped) | 1,317 s | > 13.7× | |
+| 162398 | words | > 18,000 s (stopped) | 3,757 s | > 4.8× | → 133M |
+
+- **Memory:** the index for 162398 is 1.0 GB. Peak memory on macOS varies a lot between runs of the same class, so these figures are rough.
+  - With the index, 162398 peaked at 8.9 GB RSS (7.2 GB footprint) in one run and 4.9 GB in another.
+  - Without the index, it peaked at 7.7 GB RSS (5.2 GB footprint).
+  - On EC2, budget about 9 GB for a worker that runs one of these classes.
+- **Results:** the failures are the same with and without the index.
 
 ### Memory
 
