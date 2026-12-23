@@ -99,7 +99,7 @@ template <int M, int N>
 unsigned int BucketBoggler<M, N>::CountWord(unsigned int i, unsigned int len, Trie* t) {
   unsigned int score = 0;
   if (t->IsWord()) {
-    unsigned int word_score = kWordScores[len];
+    unsigned int word_score = gWordScores[len];
     score += word_score;
     if (PrintWords)
       printf(

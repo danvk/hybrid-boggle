@@ -1,9 +1,27 @@
 from boggle.neighbors import NEIGHBORS
 from boggle.trie import PyTrie, make_lookup_table
 
-#                  1, 2, 3, 4, 5, 6, 7,  8,     9..25
-SCORES = tuple([0, 0, 0, 1, 1, 2, 3, 5, 11] + [11 for _ in range(9, 26)])
+#                     1, 2, 3, 4, 5, 6, 7,  8,     9..25
+POINT_SCORES = tuple([0, 0, 0, 1, 1, 2, 3, 5, 11] + [11 for _ in range(9, 26)])
+WORD_SCORES = tuple([0, 0, 0] + [1 for _ in range(3, 26)])
+SCORING_SCHEMES = {"points": POINT_SCORES, "words": WORD_SCORES}
+# A list, updated in place by set_scoring, so that `from boggle.boggler import SCORES`
+# sees the change.
+SCORES = list(POINT_SCORES)
 assert len(SCORES) == 26
+
+
+def set_scoring(scheme: str):
+    """Set word scores for both the Python and C++ implementations in this process.
+
+    "points" is standard Boggle scoring; "words" counts each word as one point.
+    """
+    import cpp_boggle
+
+    SCORES[:] = SCORING_SCHEMES[scheme]
+    cpp_boggle.set_word_scores(SCORES)
+
+
 LETTER_A = ord("a")
 LETTER_Q = ord("q") - LETTER_A
 LETTER_Z = ord("z")

@@ -5,6 +5,7 @@
 #include <iomanip>
 
 #include "constants.h"
+#include "dedup_index.h"
 #include "equal_ranges.h"
 #include "eval_node.h"
 #include "ibuckets.h"
@@ -16,8 +17,10 @@ struct TreeBuilderStats {
   float sort_s;
   // float uniq_s; -- too fast, not worth tracking
   float build_s;
+  float dedup_s;
   uint32_t n_paths;
   uint32_t n_uniq;
+  uint32_t n_dedup;
 };
 
 template <int M, int N>
@@ -37,15 +40,36 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
   using BoardClassBoggler<M, N>::bd_;
   using BoardClassBoggler<M, N>::used_;
 
-  /** Build an EvalTree for the current board. */
-  const SumNode* BuildTree(EvalNodeArena& arena);
+  /**
+   * Build an EvalTree for the current board.
+   *
+   * Cells with a single letter are left out of the paths. With one such cell, this
+   * builds the same tree as forcing that cell, without materializing the larger tree.
+   * With more, it can be tighter: paths of the same word that only differ in those
+   * cells collapse into one.
+   *
+   * If dedup is set, a path is dropped when another path of the same word uses a strict
+   * subset of its (cell, letter) pairs. Any board with the longer path also has the
+   * shorter one, and a word only scores once, so the tree is still an upper bound. This
+   * only drops paths when some cells have a single letter.
+   *
+   * If index_min_paths > 0 and the board has at least that many word paths, this also
+   * builds a DedupIndex for the first two cells in the split order, provided every cell
+   * has more than one letter. Retrieve it with TakeDedupIndex().
+   */
+  const SumNode* BuildTree(
+      EvalNodeArena& arena, bool dedup = false, uint64_t index_min_paths = 0
+  );
+
+  // The index from the last call to BuildTree, if it built one.
+  unique_ptr<DedupIndex> TakeDedupIndex() { return std::move(index_); }
 
   unique_ptr<EvalNodeArena> CreateArena() { return create_eval_node_arena(); }
 
   struct WordPath {
     array<uint8_t, 2 * M * N> path;
-    uint32_t word_id : 24;
-    uint8_t points : 8;
+    uint32_t word_id;
+    uint16_t points;  // Summed over distinct words with the same path.
   };
 
   TreeBuilderStats GetStats() const { return stats_; }
@@ -58,6 +82,7 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
   int num_paths_;
   vector<WordPath> words_;
   TreeBuilderStats stats_;
+  unique_ptr<DedupIndex> index_;
 
   void DoAllDescents(int cell, int n, int length, Trie* t, EvalNodeArena& arena);
   void DoDFS(int cell, int n, int length, Trie* t, EvalNodeArena& arena);
@@ -65,6 +90,8 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
 
   static bool WordComparator(const WordPath& a, const WordPath& b);
   static void UniqueWordList(vector<WordPath>& words);
+  static uint32_t DropDominatedPaths(vector<WordPath>& words);
+  unique_ptr<DedupIndex> BuildDedupIndex(const vector<WordPath>& words);
 
   // TODO: doesn't C++ have a range API now?
   SumNode* RangeToSumNode(
@@ -85,8 +112,11 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
 };
 
 template <int M, int N>
-const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(EvalNodeArena& arena) {
-  TreeBuilderStats stats;
+const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
+    EvalNodeArena& arena, bool dedup, uint64_t index_min_paths
+) {
+  TreeBuilderStats stats{};
+  index_.reset();
   auto start = chrono::high_resolution_clock::now();
   // cout << "alignment_of<EvalNode>=" << alignment_of<EvalNode>() << endl;
   // cout << "sizeof<WordPath>=" << sizeof(WordPath) << endl;
@@ -113,15 +143,32 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(EvalNodeArena& arena) {
 
   if (words_.empty()) {
     // UniqueWordList and RangeToSumNode assume a non-empty word list.
+    stats_ = stats;
     auto root = arena.NewSumNodeWithCapacity(0);
     return root;
+  }
+
+  stats.n_paths = words_.size();
+  bool has_fixed_cell = false;
+  for (int cell = 0; cell < M * N; cell++) {
+    has_fixed_cell |= bd_[cell][0] != '\0' && bd_[cell][1] == '\0';
+  }
+  if (dedup && has_fixed_cell) {
+    stats.n_dedup = DropDominatedPaths(words_);
+    auto end_dedup = chrono::high_resolution_clock::now();
+    duration = chrono::duration_cast<chrono::milliseconds>(end_dedup - end1).count();
+    stats.dedup_s = duration / 1000.0;
+    end1 = end_dedup;
+  }
+  if (index_min_paths && words_.size() >= index_min_paths) {
+    index_ = BuildDedupIndex(words_);
+    end1 = chrono::high_resolution_clock::now();
   }
 
   sort(words_.begin(), words_.end(), WordComparator);
   auto end2 = chrono::high_resolution_clock::now();
   duration = chrono::duration_cast<chrono::milliseconds>(end2 - end1).count();
   stats.sort_s = duration / 1000.0;
-  stats.n_paths = words_.size();
   // PrintWordList();
 
   UniqueWordList(words_);
@@ -425,6 +472,10 @@ void OrderlyTreeBuilder<M, N>::AddWord(
     int order_index = std::countr_zero(used_ordered);
     int cell = split_order[order_index];
     int letter = choices[order_index];
+    if (bd_[cell][1] == '\0') {
+      used_ordered &= used_ordered - 1;
+      continue;
+    }
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstringop-overflow"
@@ -437,7 +488,7 @@ void OrderlyTreeBuilder<M, N>::AddWord(
 #endif
     used_ordered &= used_ordered - 1;
   }
-  word.points = kWordScores[length];
+  word.points = gWordScores[length];
   word.word_id = word_id;
 }
 
@@ -485,6 +536,269 @@ int PathLength(const array<uint8_t, N>& a) {
     if (a[i] == '\0') break;
   }
   return len;
+}
+
+template <int M, int N>
+uint32_t OrderlyTreeBuilder<M, N>::DropDominatedPaths(vector<WordPath>& words) {
+  constexpr int kPathBytes = 2 * M * N;
+  // Looking for subsets with up to this many fewer pairs keeps the search cheap. A
+  // path dominated by a much shorter one is kept, which is safe.
+  constexpr int kMaxRemoved = 3;
+  sort(words.begin(), words.end(), [](const WordPath& a, const WordPath& b) {
+    if (a.word_id != b.word_id) {
+      return a.word_id < b.word_id;
+    }
+    return memcmp(a.path.data(), b.path.data(), kPathBytes) < 0;
+  });
+
+  auto path_less = [](const WordPath& w, const array<uint8_t, kPathBytes>& p) {
+    return memcmp(w.path.data(), p.data(), kPathBytes) < 0;
+  };
+
+  size_t n = words.size();
+  size_t write_idx = 0;
+  uint32_t num_dropped = 0;
+  vector<int> lens;
+  vector<bool> drop;
+  array<uint8_t, kPathBytes> sub;
+  for (size_t g0 = 0; g0 < n;) {
+    size_t g1 = g0 + 1;
+    while (g1 < n && words[g1].word_id == words[g0].word_id) {
+      g1++;
+    }
+    size_t group_size = g1 - g0;
+    lens.resize(group_size);
+    drop.assign(group_size, false);
+    uint32_t lens_present = 0;
+    for (size_t i = 0; i < group_size; i++) {
+      lens[i] = PathLength(words[g0 + i].path);
+      lens_present |= 1u << lens[i];
+    }
+
+    if (std::popcount(lens_present) > 1) {
+      int min_len = std::countr_zero(lens_present);
+      auto begin = words.begin() + g0;
+      auto end = words.begin() + g1;
+      for (size_t i = 0; i < group_size; i++) {
+        const auto& path = words[g0 + i].path;
+        int len = lens[i];
+        for (int r = 1; r <= min(len - min_len, kMaxRemoved) && !drop[i]; r++) {
+          if (!(lens_present & (1u << (len - r)))) {
+            continue;
+          }
+          // Visit each set of r pairs to remove (Gosper's hack).
+          for (uint32_t mask = (1u << r) - 1; mask < (1u << len);) {
+            sub.fill(0);
+            for (int j = 0, k = 0; j < len; j++) {
+              if (!(mask & (1u << j))) {
+                sub[2 * k] = path[2 * j];
+                sub[2 * k + 1] = path[2 * j + 1];
+                k++;
+              }
+            }
+            auto it = lower_bound(begin, end, sub, path_less);
+            if (it != end && memcmp(it->path.data(), sub.data(), kPathBytes) == 0) {
+              drop[i] = true;
+              break;
+            }
+            uint32_t c = mask & -mask;
+            uint32_t next = mask + c;
+            mask = (((next ^ mask) >> 2) / c) | next;
+          }
+        }
+      }
+    }
+
+    for (size_t i = 0; i < group_size; i++) {
+      if (drop[i]) {
+        num_dropped++;
+      } else {
+        if (write_idx != g0 + i) {
+          words[write_idx] = words[g0 + i];
+        }
+        write_idx++;
+      }
+    }
+    g0 = g1;
+  }
+  words.resize(write_idx);
+  return num_dropped;
+}
+
+template <int M, int N>
+unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
+    const vector<WordPath>& words
+) {
+  auto start = chrono::high_resolution_clock::now();
+  constexpr int kPathBytes = 2 * M * N;
+  // With a single-letter cell, a word's paths can have different lengths, and the
+  // search for A below would miss some.
+  for (int cell = 0; cell < M * N; cell++) {
+    if (bd_[cell][0] == '\0' || bd_[cell][1] == '\0') {
+      return nullptr;
+    }
+  }
+  const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
+  const int guard[2] = {split_order[0], split_order[1]};
+  auto index = make_unique<DedupIndex>(
+      guard[0], strlen(bd_[guard[0]]), guard[1], strlen(bd_[guard[1]])
+  );
+
+  // Group the paths by word with a counting sort.
+  uint32_t max_id = 0;
+  for (const auto& w : words) {
+    max_id = max(max_id, w.word_id);
+  }
+  vector<uint32_t> word_start(max_id + 2, 0);
+  for (const auto& w : words) {
+    word_start[w.word_id + 1]++;
+  }
+  for (uint32_t id = 0; id <= max_id; id++) {
+    word_start[id + 1] += word_start[id];
+  }
+  vector<uint32_t> by_word(words.size());
+  {
+    vector<uint32_t> pos(word_start.begin(), word_start.end() - 1);
+    for (uint32_t i = 0; i < words.size(); i++) {
+      by_word[pos[words[i].word_id]++] = i;
+    }
+  }
+
+  // A path's core is its pairs without the guard cells. Path A lets B be dropped if
+  // A's core is a subset of B's and they agree on any guard cell they both use. Once
+  // both guard cells are forced to letters compatible with A and B, A's remaining pairs
+  // are a subset of B's. If the cores are equal, the remaining pairs are equal too;
+  // then the earlier path is kept. The guard for the entry is A's letters on the guard
+  // cells B doesn't use.
+  struct Core {
+    array<uint8_t, kPathBytes> core;
+    uint32_t i;
+    int8_t f[2];
+    uint8_t len;
+  };
+  auto core_less = [](const Core& a, const Core& b) {
+    int c = memcmp(a.core.data(), b.core.data(), kPathBytes);
+    if (c) return c < 0;
+    if (a.f[0] != b.f[0]) return a.f[0] < b.f[0];
+    if (a.f[1] != b.f[1]) return a.f[1] < b.f[1];
+    return a.i < b.i;
+  };
+  auto core_key_less = [](const Core& a, const array<uint8_t, kPathBytes>& k) {
+    return memcmp(a.core.data(), k.data(), kPathBytes) < 0;
+  };
+
+  vector<Core> group;
+  vector<pair<int8_t, int8_t>> guards;
+  array<uint8_t, kPathBytes> key;
+  for (uint32_t id = 0; id <= max_id; id++) {
+    uint32_t g0 = word_start[id], g1 = word_start[id + 1];
+    if (g1 - g0 < 2) {
+      continue;
+    }
+    group.clear();
+    bool any_guard = false;
+    int word_len = -1;
+    for (uint32_t k = g0; k < g1; k++) {
+      uint32_t i = by_word[k];
+      const auto& p = words[i].path;
+      Core c;
+      c.core.fill(0);
+      c.i = i;
+      c.f[0] = c.f[1] = -1;
+      int n = 0, full = 0;
+      for (int j = 0; j < kPathBytes && p[j]; j += 2, full++) {
+        int cell = p[j] - 1;
+        if (cell == guard[0]) {
+          c.f[0] = p[j + 1] - 1;
+        } else if (cell == guard[1]) {
+          c.f[1] = p[j + 1] - 1;
+        } else {
+          c.core[2 * n] = p[j];
+          c.core[2 * n + 1] = p[j + 1];
+          n++;
+        }
+      }
+      if (word_len >= 0 && full != word_len) {
+        throw logic_error("BuildDedupIndex: paths of one word have different lengths");
+      }
+      word_len = full;
+      c.len = n;
+      any_guard |= c.f[0] >= 0 || c.f[1] >= 0;
+      group.push_back(c);
+    }
+    if (!any_guard) {
+      continue;
+    }
+    sort(group.begin(), group.end(), core_less);
+    // The same path can be found more than once (by visiting its cells in another
+    // order). The tree only counts it once.
+    group.erase(
+        unique(
+            group.begin(),
+            group.end(),
+            [](const Core& a, const Core& b) {
+              return a.f[0] == b.f[0] && a.f[1] == b.f[1] && a.core == b.core;
+            }
+        ),
+        group.end()
+    );
+    // All paths have the same number of cells, so A's core is smaller than B's by r,
+    // the number of guard cells A uses and B doesn't. If B uses no guard cell, A and B
+    // with equal cores would be the same path.
+    for (const Core& b : group) {
+      int fb = (b.f[0] >= 0) + (b.f[1] >= 0);
+      int max_r = min<int>(b.len, 2 - fb);
+      int min_r = fb == 0 ? 1 : 0;
+      guards.clear();
+      for (int r = min_r; r <= max_r; r++) {
+        // Visit each set of r core pairs to remove (Gosper's hack).
+        for (uint32_t mask = (1u << r) - 1; mask < (1u << b.len);) {
+          key.fill(0);
+          for (int j = 0, k = 0; j < b.len; j++) {
+            if (!(mask & (1u << j))) {
+              key[2 * k] = b.core[2 * j];
+              key[2 * k + 1] = b.core[2 * j + 1];
+              k++;
+            }
+          }
+          auto it = lower_bound(group.begin(), group.end(), key, core_key_less);
+          for (; it != group.end() && it->core == key; ++it) {
+            const Core& a = *it;
+            if (r == 0 && a.i >= b.i) {
+              continue;
+            }
+            if ((a.f[0] >= 0 && b.f[0] >= 0 && a.f[0] != b.f[0]) ||
+                (a.f[1] >= 0 && b.f[1] >= 0 && a.f[1] != b.f[1])) {
+              continue;
+            }
+            pair<int8_t, int8_t> g{
+                (int8_t)(b.f[0] >= 0 ? -1 : a.f[0]), (int8_t)(b.f[1] >= 0 ? -1 : a.f[1])
+            };
+            if (find(guards.begin(), guards.end(), g) == guards.end()) {
+              guards.push_back(g);
+            }
+          }
+          if (r == 0) {
+            break;
+          }
+          uint32_t c = mask & -mask;
+          uint32_t next = mask + c;
+          mask = (((next ^ mask) >> 2) / c) | next;
+        }
+      }
+      if (!guards.empty()) {
+        uint32_t path =
+            index->AddPath(b.core.data(), b.len, b.f[0], b.f[1], words[b.i].points);
+        for (const auto& [x, y] : guards) {
+          index->AddEntry(path, x, y);
+        }
+      }
+    }
+  }
+  index->Finalize(
+      chrono::duration<double>(chrono::high_resolution_clock::now() - start).count()
+  );
+  return index;
 }
 
 // Endpoints are _inclusive_; equal ends = 1-element list

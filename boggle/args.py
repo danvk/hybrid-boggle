@@ -4,7 +4,7 @@ import argparse
 
 from cpp_boggle import Trie
 
-from boggle.boggler import PyBoggler
+from boggle.boggler import SCORING_SCHEMES, PyBoggler, set_scoring
 from boggle.dimensional_bogglers import Bogglers
 from boggle.trie import make_py_trie
 
@@ -25,6 +25,13 @@ def add_standard_args(
         default="wordlists/enable2k.txt",
         help="Path to dictionary file with one word per line.",
     )
+    parser.add_argument(
+        "--scoring",
+        choices=tuple(SCORING_SCHEMES),
+        default="points",
+        help="Score words with standard Boggle points, or count each word as one point "
+        "to find boards with the most words.",
+    )
 
     if random_seed:
         parser.add_argument(
@@ -42,6 +49,8 @@ def add_standard_args(
 
 
 def get_trie_from_args(args: argparse.Namespace):
+    # This runs in each worker process, too.
+    set_scoring(args.scoring)
     if args.python:
         t = make_py_trie(args.dictionary)
         assert t

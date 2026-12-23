@@ -1,11 +1,12 @@
 import itertools
 import math
+import random
 
 import pytest
 from cpp_boggle import Trie
 from inline_snapshot import external, outsource, snapshot
 
-from boggle.boggler import PyBoggler
+from boggle.boggler import PyBoggler, set_scoring
 from boggle.dimensional_bogglers import (
     cpp_boggler,
     cpp_bucket_boggler,
@@ -17,6 +18,7 @@ from boggle.eval_node import (
     eval_all,
     eval_node_to_string,
     merge_orderly_tree,
+    orderly_force_all_letters,
     split_orderly_tree,
 )
 from boggle.ibuckets import PyBucketBoggler
@@ -52,7 +54,7 @@ def test_build_orderly_tree(TrieT, TreeBuilderT):
     if isinstance(t, SumNode):
         t.assert_invariants(bb)
     assert outsource(eval_node_to_string(t, cells)) == snapshot(
-        external("d7687d76c39b*.txt")
+        external("714561b862b3*.txt")
     )
 
 
@@ -86,7 +88,7 @@ def test_lift_invariants_33(make_trie, get_tree_builder):
         t.assert_invariants(otb)
 
     assert outsource(eval_node_to_string(t, cells)) == snapshot(
-        external("1f0fc29ed9ce*.txt")
+        external("328a775b0027*.txt")
     )
 
 
@@ -197,7 +199,7 @@ def test_orderly_merge():
     m1 = merge_orderly_tree(choice0.children[1], tree1, arena)
     assert m1.bound == snapshot(18)
 
-    force = t.orderly_force_cell(0, num_letters[0], arena)
+    force = orderly_force_all_letters(t, 0, num_letters[0], arena)
     assert len(force) == 2
     for c in force:
         c.assert_orderly(split_order)
@@ -215,7 +217,7 @@ def test_orderly_force22(is_python):
     otb.parse_board(board)
     arena = otb.create_arena()
     t = otb.build_tree(arena)
-    force = t.orderly_force_cell(0, num_letters[0], arena)
+    force = orderly_force_all_letters(t, 0, num_letters[0], arena)
 
     txt = "\n\n".join(
         f"{i}: " + eval_node_to_string(t, cells, top_cell=0)
@@ -242,6 +244,167 @@ def test_orderly_bound33(make_trie, get_tree_builder):
     failures = t.orderly_bound(450, cells, SPLIT_ORDER[(3, 3)], [])
     # https://www.danvk.org/boggle/?board=stsaseblt&multiboggle=1&dims=33
     assert failures == snapshot([(470, "stsaseblt")])
+
+
+@pytest.mark.parametrize("make_trie, get_tree_builder", OTB_PARAMS)
+@pytest.mark.parametrize(
+    "board, check_scores",
+    [
+        ("lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt", False),
+        (". . . lnrsy aeiou lnrsy . chkmpt aeiou", True),
+    ],
+)
+def test_build_with_fixed_cell_matches_force(
+    make_trie, get_tree_builder, board, check_scores
+):
+    trie = make_trie("testdata/boggle-words-9.txt")
+    dims = (3, 3)
+    cells = board.split(" ")
+    otb = get_tree_builder(trie, dims=dims)
+    assert otb.parse_board(board)
+    arena = otb.create_arena()
+    root = otb.build_tree(arena)
+
+    cell = SPLIT_ORDER[dims][0]
+    for letter, char in enumerate(cells[cell]):
+        forced = root.orderly_force_cell(cell, letter, arena)
+        fixed_cells = [*cells]
+        fixed_cells[cell] = char
+        direct_otb = get_tree_builder(trie, dims=dims)
+        assert direct_otb.parse_board(" ".join(fixed_cells))
+        direct_arena = direct_otb.create_arena()
+        direct = direct_otb.build_tree(direct_arena)
+        if isinstance(direct, SumNode):
+            direct.assert_invariants(direct_otb)
+            direct.assert_orderly(SPLIT_ORDER[dims])
+        assert direct.bound == forced.bound
+        if check_scores:
+            assert eval_all(direct, fixed_cells) == eval_all(forced, fixed_cells)
+
+
+def test_build_dedup():
+    dims = (3, 3)
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python=False)
+    boggler = cpp_boggler(trie, dims)
+
+    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
+    assert otb.parse_board(board)
+    otb.build_tree(otb.create_arena(), dedup=True)
+    assert otb.get_stats().n_dedup == 0
+
+    # Fixed cells with repeated letters give many words several routes.
+    board = "s e lnrsy e aeiou e s lnrsy s"
+    cells = board.split(" ")
+    assert otb.parse_board(board)
+    plain_arena = otb.create_arena()
+    plain = otb.build_tree(plain_arena)
+    dedup_arena = otb.create_arena()
+    dedup = otb.build_tree(dedup_arena, dedup=True)
+    assert otb.get_stats().n_dedup > 0
+    assert dedup.bound < plain.bound
+
+    plain_scores = eval_all(plain, cells)
+    dedup_scores = eval_all(dedup, cells)
+    for choices, plain_score in plain_scores.items():
+        bd = "".join(cell[i] for cell, i in zip(cells, choices))
+        assert boggler.score(bd) <= dedup_scores[choices] <= plain_score
+    assert dedup_scores != plain_scores
+
+
+def tree_shape(node):
+    """Everything about a tree that matters for bounds and scores, as nested tuples."""
+    if node is None:
+        return None
+    return (
+        node.points,
+        node.bound,
+        tuple(
+            (
+                cell,
+                choice.bound,
+                choice.child_letters,
+                tuple(map(tree_shape, choice.get_children())),
+            )
+            for cell, choice in sorted(node.children.items())
+        ),
+    )
+
+
+def random_class(rng: random.Random, num_cells: int, c0: int, c1: int) -> list[str]:
+    """A class with 2-4 letters on every cell. The first two cells in the split order
+    often share letters, which gives paths of one word through either of them."""
+    pool = "aeiorstnldcmpbghk"
+    cells = [
+        "".join(sorted(rng.sample(pool, rng.randint(2, 4)))) for _ in range(num_cells)
+    ]
+    if rng.random() < 0.5:
+        cells[c1] = cells[c0]
+    return cells
+
+
+@pytest.mark.parametrize("scoring", ["points", "words"])
+@pytest.mark.parametrize(
+    "dims, dict_file, num_classes",
+    [
+        ((3, 3), "testdata/boggle-words-9.txt", 40),
+        ((3, 4), "wordlists/enable2k.txt", 15),
+        ((4, 4), "wordlists/enable2k.txt", 4),
+    ],
+)
+def test_dedup_index(scoring, dims, dict_file, num_classes):
+    """Forcing the first two cells and subtracting gives exactly the tree that you'd
+    build with those cells fixed and dedup=True."""
+    set_scoring(scoring)
+    try:
+        trie, otb = get_trie_otb(dict_file, dims, is_python=False)
+        ref_trie, ref_otb = get_trie_otb(dict_file, dims, is_python=False)
+        c0, c1 = SPLIT_ORDER[dims][:2]
+        rng = random.Random(f"{dims}{scoring}")
+        n_changed = 0
+        for _ in range(num_classes):
+            cells = random_class(rng, dims[0] * dims[1], c0, c1)
+            assert otb.parse_board(" ".join(cells))
+            arena = otb.create_arena()
+            root = otb.build_tree(arena, index_min_paths=1)
+            index = otb.take_dedup_index()
+            assert otb.take_dedup_index() is None
+            assert (index.cell(0), index.cell(1)) == (c0, c1)
+            with pytest.raises(ValueError):
+                index.subtract(root, 0, -1, arena)
+
+            for letter0 in range(len(cells[c0])):
+                forced = root.orderly_force_cell(c0, letter0, arena)
+                for letter1 in range(len(cells[c1])):
+                    fixed = [*cells]
+                    fixed[c0] = cells[c0][letter0]
+                    fixed[c1] = cells[c1][letter1]
+                    assert ref_otb.parse_board(" ".join(fixed))
+                    ref_arena = ref_otb.create_arena()
+                    ref = ref_otb.build_tree(ref_arena, dedup=True)
+                    if forced is None:
+                        assert ref.bound == 0
+                        continue
+                    forced2 = forced.orderly_force_cell(c1, letter1, arena)
+                    if forced2 is None:
+                        assert ref.bound == 0
+                        continue
+                    tree = index.subtract(forced2, letter0, letter1, arena)
+                    assert tree_shape(tree) == tree_shape(ref), (
+                        cells,
+                        letter0,
+                        letter1,
+                    )
+                    n_changed += tree.bound < forced2.bound
+        assert n_changed > 0
+    finally:
+        set_scoring("points")
+
+
+def test_dedup_index_single_letter_cell():
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python=False)
+    assert otb.parse_board("lnrsy chkmpt lnrsy aeiou aeiou aeiou bdfgjvwxz lnrsy e")
+    otb.build_tree(otb.create_arena(), index_min_paths=1)
+    assert otb.take_dedup_index() is None
 
 
 # Invariants:
@@ -275,7 +438,7 @@ def test_force_invariants22(is_python):
             prev_cells = [cell for cell, _letter in prev_choices]
             assert i not in prev_cells
             if tree:
-                force = tree.orderly_force_cell(i, num_letters[i], arena)
+                force = orderly_force_all_letters(tree, i, num_letters[i], arena)
             else:
                 force = [None] * num_letters[i]
             assert len(force) == num_letters[i]
@@ -336,7 +499,7 @@ def test_build_invariants44():
     arena = otb.create_arena()
     assert otb.parse_board(board)
     root = otb.build_tree(arena)
-    assert root.bound == snapshot(3858)
+    assert root.bound == snapshot(625)
 
     # the orderly bound is only a bit better for this board thanks to all the repeat "e"s.
     ibb = cpp_bucket_boggler(trie, dims)
@@ -347,16 +510,18 @@ def test_build_invariants44():
 
     scores = eval_all(root, cells)
 
-    # the scores converge on the multiboggle score once you force all the cells
+    # Cells with one letter are left out of the tree, so paths of the same word that
+    # only differ in those cells collapse. Once you force all the remaining cells, the
+    # scores fall between the Boggle score and the multiboggle score.
     best_score = 0
     boggler = cpp_boggler(trie, (4, 4))
     for idx in itertools.product(*(range(len(cell)) for cell in cells)):
         bd = "".join(cells[i][letter] for i, letter in enumerate(idx))
-        score = PyBoggler.multiboggle_score(boggler, bd)
-        assert score == scores[idx]
-        best_score = max(score, best_score)
+        multi_score = PyBoggler.multiboggle_score(boggler, bd)
+        assert boggler.score(bd) <= scores[idx] <= multi_score
+        best_score = max(scores[idx], best_score)
 
-    assert best_score == snapshot(1975)
+    assert best_score == snapshot(555)
 
 
 def test_force_invariants44():
@@ -366,7 +531,6 @@ def test_force_invariants44():
     base_board = "bdfgjqvwxz ae hklnrsty bdfgjqvwxz hklnrsty hklnrsty hklnrsty ai ao au ae hklnrsty bdfgjqvwxz hklnrsty ae bdfgjqvwxz"
 
     base_cells = base_board.split(" ")
-    base_num_letters = [len(cell) for cell in base_cells]
 
     arena = otb.create_arena()
     assert otb.parse_board(base_board)
@@ -392,8 +556,7 @@ def test_force_invariants44():
     cells = [*base_cells]
     unforced_cells = {*range(16)}
     for cell, letter in forces:
-        forces = t.orderly_force_cell(cell, base_num_letters[cell], arena)
-        t = forces[letter]
+        t = t.orderly_force_cell(cell, letter, arena)
         cells[cell] = cells[cell][letter]
         unforced_cells.remove(cell)
 
@@ -405,17 +568,22 @@ def test_force_invariants44():
     assert otb.parse_board(board)
     direct_root = otb.build_tree(arena)
 
-    # The direct tree's bound is much higher because the cells with single letters
-    # interfere with the other choices and desynchronize them. Despite this, it _is_
-    # the same tree, which eval_all demonstrates.
-    assert direct_root.bound == snapshot(557)
+    # The builder leaves single-letter cells out of the tree, so the direct tree is
+    # synchronized like the forced one. It's tighter still because paths of the same
+    # word that only differ in the forced cells collapse into one.
+    assert direct_root.bound == snapshot(258)
     direct_scores = eval_all(direct_root, cells)
 
-    assert forced_scores == direct_scores
+    boggler = cpp_boggler(trie, dims)
+    for seq, direct_score in direct_scores.items():
+        bd = "".join(
+            cells[i] if i not in unforced_cells else base_cells[i][seq[i]]
+            for i in range(16)
+        )
+        assert boggler.score(bd) <= direct_score <= forced_scores[seq]
 
     # These scores should all match the multiboggle score
     indices = [base_cells[i].index(c) for i, c in enumerate(cells)]
-    boggler = cpp_boggler(trie, dims)
     for seq, root_score in forced_scores.items():
         for cell in unforced_cells:
             indices[cell] = seq[cell]
@@ -450,7 +618,6 @@ def test_missing_top_choice():
         "hklnrsty",
         "aeiosuy",
     ]
-    base_num_letters = [len(cell) for cell in base_cells]
     arena = otb.create_arena()
     assert otb.parse_board(" ".join(base_cells))
     root = otb.build_tree(arena)
@@ -479,10 +646,27 @@ def test_missing_top_choice():
     cells = [*base_cells]
     unforced_cells = {*range(16)}
     for cell, letter in forces:
-        forces = t.orderly_force_cell(cell, base_num_letters[cell], arena)
-        t = forces[letter]
+        t = t.orderly_force_cell(cell, letter, arena)
         cells[cell] = cells[cell][letter]
         unforced_cells.remove(cell)
 
     # https://www.danvk.org/boggle/?board=rbjfrevpverrresa&multiboggle=1
     assert t.bound == snapshot(1029)
+
+
+def test_word_scoring_bound():
+    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
+    bounds = {}
+    for scoring in ("points", "words"):
+        set_scoring(scoring)
+        try:
+            for is_python in (True, False):
+                _, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python)
+                assert otb.parse_board(board)
+                arena = otb.create_arena()
+                bounds[scoring, is_python] = otb.build_tree(arena).bound
+        finally:
+            set_scoring("points")
+    assert bounds["points", True] == bounds["points", False]
+    assert bounds["words", True] == bounds["words", False]
+    assert bounds["words", True] < bounds["points", True]

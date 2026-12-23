@@ -4,7 +4,7 @@ import pytest
 from cpp_boggle import Trie
 from inline_snapshot import snapshot
 
-from boggle.boggler import SCORES, PyBoggler
+from boggle.boggler import SCORES, PyBoggler, set_scoring
 from boggle.dimensional_bogglers import cpp_boggler
 from boggle.trie import make_py_trie
 
@@ -62,6 +62,21 @@ def test44(get_trie, Boggler):
     b = Boggler(t, (4, 4))
     assert b.score("abcdefghijklmnop") == 18
     assert b.score("perslatgsineters") == 3625
+
+
+@pytest.fixture
+def word_scoring():
+    set_scoring("words")
+    yield
+    set_scoring("points")
+
+
+@pytest.mark.parametrize("get_trie, Boggler", PARAMS)
+def test44_word_scoring(get_trie, Boggler, word_scoring):
+    t = get_trie()
+    b = Boggler(t, (4, 4))
+    assert b.score("gesorntreaieslps") == 1158
+    assert b.score("perslatgsineters") == 1045
 
 
 @pytest.mark.parametrize("get_trie, Boggler", PARAMS)

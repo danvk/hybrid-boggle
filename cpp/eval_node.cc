@@ -258,8 +258,8 @@ vector<pair<int, string>> SumNode::OrderlyBound(
     failures.push_back({bound, board});
   };
 
-  auto rec = [&](auto&& self, int base_points, int num_splits, int* stack_sums
-             ) -> void {
+  auto rec =
+      [&](auto&& self, int base_points, int num_splits, int* stack_sums) -> void {
     int bound = base_points;
     for (int i = num_splits; i < split_order.size(); ++i) {
       bound += stack_sums[split_order[i]];
@@ -422,8 +422,9 @@ void SumNode::SetChildren(uint32_t child_cells, std::span<ChoiceNode* const> chi
   memcpy(&children_[0], children.data(), num_children * sizeof(ChoiceNode*));
 }
 
-const SumNode* SumNode::OrderlyForceCell(int cell, int letter, EvalNodeArena& arena)
-    const {
+const SumNode* SumNode::OrderlyForceCell(
+    int cell, int letter, EvalNodeArena& arena
+) const {
   if (NumChildren() == 0) {
     throw runtime_error("tried to force empty cell");
   }
@@ -450,13 +451,9 @@ const SumNode* SumNode::OrderlyForceCell(int cell, int letter, EvalNodeArena& ar
     return this;
   }
 
-  int non_cell_points = points_;
-
-  uint32_t child_letters = top_choice->ChildLetters();
-  assert(child_letters & (1 << letter));
-
   auto child = top_choice->GetChildForLetter(letter);
   if (child) {
+    int non_cell_points = points_;
     return merge_orderly_tree_children(
         child,
         non_cell_child_cells,
@@ -465,6 +462,25 @@ const SumNode* SumNode::OrderlyForceCell(int cell, int letter, EvalNodeArena& ar
         non_cell_points,
         arena
     );
+  }
+
+  // This letter has no words through this cell, but other cells can still score.
+  int other_bound = 0;
+  for (int i = 0; i < non_cell_children_count; ++i) {
+    auto c = non_cell_children[i];
+    if (c) {
+      other_bound += c->Bound();
+    }
+  }
+  if (other_bound > 0 || points_ > 0) {
+    auto point_node = arena.NewSumNodeWithCapacity(non_cell_children_count);
+    point_node->points_ = points_;
+    point_node->bound_ = points_ + other_bound;
+    vector<ChoiceNode*> tmp(
+        non_cell_children, non_cell_children + non_cell_children_count
+    );
+    point_node->SetChildren(non_cell_child_cells, tmp);
+    return point_node;
   }
   return nullptr;
 }

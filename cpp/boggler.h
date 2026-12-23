@@ -13,8 +13,8 @@ class Boggler {
  public:
   Boggler(Trie* t) : dict_(t), runs_(0) {
     static_assert(
-        sizeof(kWordScores) / sizeof(kWordScores[0]) - 1 >= M * N,
-        "kWordScores must have at least M * N + 1 elements"
+        sizeof(gWordScores) / sizeof(gWordScores[0]) - 1 >= M * N,
+        "gWordScores must have at least M * N + 1 elements"
     );
   }
 
@@ -141,7 +141,7 @@ unsigned int Boggler<M, N>::InternalScore() {
   if (t->IsWord()) {              \
     if (t->Mark() != runs_) {     \
       t->Mark(runs_);             \
-      score_ += kWordScores[len]; \
+      score_ += gWordScores[len]; \
     }                             \
   }
 

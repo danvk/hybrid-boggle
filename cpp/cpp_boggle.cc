@@ -16,10 +16,10 @@ using std::vector;
 
 // See https://stackoverflow.com/a/47749076/388951
 template <int M, int N>
-void declare_bucket_boggler(py::module &m, const string &pyclass_name) {
+void declare_bucket_boggler(py::module& m, const string& pyclass_name) {
   using BB = BucketBoggler<M, N>;
   py::class_<BB>(m, pyclass_name.c_str())
-      .def(py::init<Trie *>())
+      .def(py::init<Trie*>())
       .def("parse_board", &BB::ParseBoard)
       .def("upper_bound", &BB::UpperBound)
       .def("as_string", &BB::as_string)
@@ -28,15 +28,18 @@ void declare_bucket_boggler(py::module &m, const string &pyclass_name) {
 }
 
 template <typename TB>
-void declare_tree_builder(py::module &m, const string &pyclass_name) {
+void declare_tree_builder(py::module& m, const string& pyclass_name) {
   py::class_<TB>(m, pyclass_name.c_str())
-      .def(py::init<Trie *>())
+      .def(py::init<Trie*>())
       .def(
           "build_tree",
           &TB::BuildTree,
           py::return_value_policy::reference,
-          py::arg("arena")
+          py::arg("arena"),
+          py::arg("dedup") = false,
+          py::arg("index_min_paths") = 0
       )
+      .def("take_dedup_index", &TB::TakeDedupIndex)
       .def("parse_board", &TB::ParseBoard)
       .def("as_string", &TB::as_string)
       .def("num_reps", &TB::NumReps)
@@ -45,10 +48,10 @@ void declare_tree_builder(py::module &m, const string &pyclass_name) {
 }
 
 template <int M, int N>
-void declare_boggler(py::module &m, const string &pyclass_name) {
+void declare_boggler(py::module& m, const string& pyclass_name) {
   using BB = Boggler<M, N>;
   py::class_<BB>(m, pyclass_name.c_str())
-      .def(py::init<Trie *>())
+      .def(py::init<Trie*>())
       .def("score", &BB::Score)
       .def("find_words", &BB::FindWords)
       .def("cell", &BB::Cell)
@@ -57,6 +60,21 @@ void declare_boggler(py::module &m, const string &pyclass_name) {
 
 PYBIND11_MODULE(cpp_boggle, m) {
   m.doc() = "C++ Boggle Solving Tools";
+
+  m.def(
+      "set_word_scores",
+      [](const vector<unsigned int>& scores) {
+        constexpr size_t n = sizeof(gWordScores) / sizeof(gWordScores[0]);
+        if (scores.size() != n) {
+          throw std::invalid_argument("Expected " + std::to_string(n) + " scores");
+        }
+        std::copy(scores.begin(), scores.end(), gWordScores);
+      },
+      "Set points by word length for every Boggler and tree builder in this process."
+  );
+  m.def("get_word_scores", []() {
+    return vector<unsigned int>(std::begin(gWordScores), std::end(gWordScores));
+  });
 
   // TODO: add docstrings for all methods
   py::class_<Trie>(m, "Trie")
@@ -76,7 +94,7 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def("set_all_marks", &Trie::SetAllMarks)
       .def_static(
           "reverse_lookup",
-          py::overload_cast<const Trie *, const Trie *>(&Trie::ReverseLookup)
+          py::overload_cast<const Trie*, const Trie*>(&Trie::ReverseLookup)
       )
       .def_static("create_from_file", &Trie::CreateFromFile)
       .def_static("create_from_wordlist", &Trie::CreateFromWordlist);
@@ -115,7 +133,27 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def_readwrite("sort_s", &TreeBuilderStats::sort_s)
       .def_readwrite("build_s", &TreeBuilderStats::build_s)
       .def_readwrite("n_paths", &TreeBuilderStats::n_paths)
-      .def_readwrite("n_uniq", &TreeBuilderStats::n_uniq);
+      .def_readwrite("n_uniq", &TreeBuilderStats::n_uniq)
+      .def_readwrite("dedup_s", &TreeBuilderStats::dedup_s)
+      .def_readwrite("n_dedup", &TreeBuilderStats::n_dedup);
+
+  py::class_<DedupIndex>(m, "DedupIndex")
+      .def("cell", &DedupIndex::Cell)
+      .def("num_paths", &DedupIndex::NumPaths)
+      .def("num_entries", &DedupIndex::NumEntries)
+      .def("bytes", &DedupIndex::Bytes)
+      .def("build_secs", &DedupIndex::BuildSecs)
+      .def("subtract_secs", &DedupIndex::SubtractSecs)
+      .def("num_subtracted", &DedupIndex::NumSubtracted)
+      .def(
+          "subtract",
+          &DedupIndex::Subtract,
+          py::return_value_policy::reference,
+          py::arg("tree"),
+          py::arg("letter0"),
+          py::arg("letter1"),
+          py::arg("arena")
+      );
 
   py::class_<SumNode>(m, "SumNode")
       .def_property_readonly("bound", &SumNode::Bound)

@@ -59,6 +59,7 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         self.stats_ = None
 
     def build_tree(self, arena: PyArena = None):
+        """Build a tree for the current board class; see the C++ BuildTree."""
         stats = TreeBuilderStats(collect_s=0, sort_s=0, build_s=0, n_paths=0, n_uniq=0)
         self.used_ = 0
         self.used_ordered_ = 0
@@ -72,6 +73,7 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         stats.collect_s = end1 - start
         stats.n_paths = len(self.words_)
         if not self.words_:
+            self.stats_ = stats
             return SumNode()
 
         self.words_.sort()
@@ -125,7 +127,9 @@ class OrderlyTreeBuilder(BoardClassBoggler):
                 self.do_all_descents(idx, length, t, choices, arena)
 
         if t.is_word():
-            path = decode(self.used_ordered_, choices, SPLIT_ORDER[self.dims])
+            path = decode(
+                self.used_ordered_, choices, SPLIT_ORDER[self.dims], self.num_letters
+            )
             self.words_.append(
                 WordPath(path=path, word_id=t.word_id, points=SCORES[length])
             )
@@ -140,7 +144,13 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         return self.stats_
 
 
-def decode(used_ordered: int, choices: Sequence[int], split_order: Sequence[int]):
+def decode(
+    used_ordered: int,
+    choices: Sequence[int],
+    split_order: Sequence[int],
+    num_letters: Sequence[int],
+):
+    """Convert a path to (cell, letter) pairs, omitting cells with only one letter."""
     out = []
     while used_ordered:
         order_index = countr_zero(used_ordered)
@@ -149,7 +159,8 @@ def decode(used_ordered: int, choices: Sequence[int], split_order: Sequence[int]
 
         # remove the cell from used_ordered
         used_ordered &= used_ordered - 1
-        out.append((cell, letter))
+        if num_letters[cell] > 1:
+            out.append((cell, letter))
     return out
 
 

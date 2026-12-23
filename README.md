@@ -245,11 +245,11 @@ While the primary goal of this project was to find and prove the highest-scoring
 
 ### Most word-dense boards
 
-Instead of the highest-scoring board, what if we want to find the board with the most words on it? All this requires is making the `SCORES` array contain all `1`s ([5536e2f]):
+Instead of the highest-scoring board, what if we want to find the board with the most words on it? All this requires is scoring every word as one point. Pass `--scoring words` to any of the tools:
 
-```diff
-- 0, 0, 0, 1, 1, 2, 3, 5, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11
-+ 0, 0, 0, 1, 1, 1, 1, 1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1
+```sh
+poetry run python -m boggle.hillclimb 20 --size 44 --pool_size 250 --scoring words
+poetry run python -m boggle.break_all 'aeijou bcdfgmpqvwxz hklnrsty, corner:aeiosuy bcdfghjklmnpqrtvwxz' 1120 --size 44 --scoring words
 ```
 
 Here are the hill-climbing results for word-dense boards (number of words in parentheses):
@@ -299,7 +299,6 @@ This analysis only works with ENABLE2K and YAWL. It's impossible for the other w
 [10406 points]: https://www.danvk.org/boggle/?board=ligdrmanesietildsracsepes
 [orderly trees]: https://www.danvk.org/2025/02/21/orderly-boggle.html#orderly-trees
 [Hamiltonian cycles]: https://en.wikipedia.org/wiki/Hamiltonian_path
-[5536e2f]: https://github.com/danvk/hybrid-boggle/commit/5536e2fb784435bc2d8af19c8e317ff927c81b23
 [top ten]: https://github.com/danvk/hybrid-boggle/blob/main/results/best-boards-4x4.enable2k.txt
 [confirmed]: https://github.com/danvk/hybrid-boggle/issues/132#issuecomment-2887347092
 [Financial Times]: https://www.ft.com/content/0ab64ced-1ed1-466d-acd3-78510d10c3a1

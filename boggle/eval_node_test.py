@@ -1,5 +1,5 @@
 from boggle.arena import create_eval_node_arena_py
-from boggle.eval_node import ChoiceNode, SumNode
+from boggle.eval_node import ChoiceNode, SumNode, orderly_force_all_letters
 
 # There are more thorough tests in orderly_tree_test.py
 
@@ -36,6 +36,6 @@ def test_orderly_merge():
     root.set_bounds_for_testing()
     # print(root.to_dot(cells))
     arena = create_eval_node_arena_py()
-    force = root.orderly_force_cell(0, num_letters[0], arena)
+    force = orderly_force_all_letters(root, 0, num_letters[0], arena)
     assert len(force) == 3
     assert force[0] is not None
