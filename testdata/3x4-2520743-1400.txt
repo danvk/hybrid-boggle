@@ -63,8 +63,6 @@ Found unbreakable board for 2520743: perslitesand
   "total_bytes": 67108864,
   "n_bound": 37,
   "n_force": 8,
-  "n_builds": 1,
-  "n_splits": 0,
   "n_dedup": 0,
   "index_secs": 0.0,
   "dedup_secs": 0.0,

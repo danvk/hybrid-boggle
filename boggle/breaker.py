@@ -83,16 +83,11 @@ class HybridBreakDetails(BreakDetails):
     """Number of calls to orderly_bound"""
     n_force: int
     """Number of calls to orderly_force"""
-    n_builds: int
-    """Number of calls to build_tree, including ones that gave up (see max_paths)"""
-    n_splits: int
-    """Number of builds that gave up because of max_paths, so their first unfixed cell
-    was split by building a tree for each letter. 0 means max_paths never triggered."""
     n_dedup: int
-    """Number of word paths dropped because another path dominated them (see dedup and
-    index_min_paths)"""
+    """Number of word paths the DedupIndex dropped because another path for the same
+    word dominated them (see index_min_paths)"""
     index_secs: float
-    """Seconds spent building DedupIndexes (see index_min_paths)"""
+    """Seconds spent building the DedupIndex (see index_min_paths)"""
     dedup_secs: float
     """Seconds spent subtracting dominated paths from forced trees"""
     dedup_bound_before: int
@@ -101,7 +96,7 @@ class HybridBreakDetails(BreakDetails):
     """The same sum after subtracting. Compare with dedup_bound_before to see how much
     the index tightened bounds."""
     index_bytes: int
-    """Largest DedupIndex"""
+    """Size of the DedupIndex"""
     max_multi: int
     """Highest-observed bound (multiboggle score) from orderly_bound"""
     bound_secs: defaultdict[int, float]
@@ -137,23 +132,13 @@ class HybridTreeBreaker:
         switchover_score: int,
         log_breaker_progress: bool,
         max_depth=None,
-        max_paths: int = 0,
-        dedup: bool = False,
         index_min_paths: int = 0,
     ):
-        """If max_paths > 0, a board class with more word paths than this is never built
-        as one tree. Instead, its first cell in the split order is fixed to each of its
-        letters in turn, and a separate tree is built for each (recursively, if needed).
-        This finds the same boards as forcing that cell, but it never has the whole
-        class's tree in memory.
-
-        If dedup is set, trees built with some cells fixed drop paths that are dominated
-        by another path for the same word (C++ only).
-
-        If index_min_paths > 0, trees with at least this many word paths and no
-        single-letter cells get a DedupIndex (C++ only). After the first two cells in
-        the split order are forced, it drops the paths that dedup would have dropped,
-        without rebuilding the tree.
+        """If index_min_paths > 0, board classes with at least this many word paths and
+        no single-letter cells get a DedupIndex (C++ only). After the first two cells in
+        the split order are forced, it drops the word paths that another path for the
+        same word dominates. The result is the tree that build_tree(dedup=True) would
+        give with those two cells fixed, without rebuilding it.
         """
         self.etb = etb
         self.boggler = boggler
@@ -164,8 +149,6 @@ class HybridTreeBreaker:
         self.split_order = SPLIT_ORDER[dims]
         self.switchover_score = switchover_score
         self.switchover_depth = max_depth or (dims[0] * dims[1] - 4)
-        self.max_paths = max_paths
-        self.dedup = dedup
         self.index_min_paths = index_min_paths
         self.index_ = None
         self.log_breaker_progress = log_breaker_progress
@@ -192,8 +175,6 @@ class HybridTreeBreaker:
             total_bytes=0,
             n_bound=0,
             n_force=0,
-            n_builds=0,
-            n_splits=0,
             n_dedup=0,
             index_secs=0.0,
             dedup_secs=0.0,
@@ -208,85 +189,39 @@ class HybridTreeBreaker:
             best_board=None,
         )
         self.orig_reps_ = self.details_.num_reps = self.etb.num_reps()
-        self.details_.tree_secs = [0.0, 0.0, 0.0]
         start_time_s = time.time()
         arena = self.etb.create_arena()
-        self.build_and_attack(1, [], arena)
-        if self.details_.n_builds > 1:
-            self.etb.parse_board(" ".join(self.cells))
+        kwargs = {}
+        if self.index_min_paths:
+            kwargs["index_min_paths"] = self.index_min_paths
+        tree = self.etb.build_tree(arena, **kwargs)
+        ts = self.etb.get_stats()
+        self.details_.tree_secs = [ts.collect_s, ts.sort_s, ts.build_s]
+        self.details_.n_paths = ts.n_paths
+        self.details_.n_paths_uniq = ts.n_uniq
+        index = self.etb.take_dedup_index() if self.index_min_paths else None
+        if index:
+            self.details_.index_secs = index.build_secs()
+            self.details_.index_bytes = index.bytes()
+        num_nodes = arena.num_nodes()
+        if self.log_breaker_progress:
+            print(f"root {tree.bound=}, {num_nodes} nodes")
+
+        self.details_.secs_by_level[0] += time.time() - start_time_s
+        self.details_.init_nodes = arena.num_nodes()
+        self.details_.tree_bytes = arena.bytes_allocated()
+
+        self.index_ = index
+        self.attack_tree(tree, 1, [], arena)
+        self.index_ = None
+        if index:
+            self.details_.dedup_secs = index.subtract_secs()
+            self.details_.n_dedup = index.num_subtracted()
 
         self.details_.elapsed_s = time.time() - start_time_s
         self.details_.total_nodes = arena.num_nodes()
         self.details_.total_bytes = arena.bytes_allocated()
         return self.details_
-
-    def build_and_attack(
-        self,
-        level: int,
-        choices: list[tuple[int, int]],
-        arena: PyArena,
-    ) -> None:
-        start_s = time.time()
-        can_split = len(choices) < self.switchover_depth
-        max_paths = self.max_paths if can_split else 0
-        kwargs = {"dedup": True} if self.dedup and choices else {}
-        if self.index_min_paths:
-            kwargs["index_min_paths"] = self.index_min_paths
-        tree = self.etb.build_tree(arena, max_paths=max_paths, **kwargs)
-        ts = self.etb.get_stats()
-        d = self.details_
-        d.n_builds += 1
-        for i, secs in enumerate((ts.collect_s, ts.sort_s, ts.build_s)):
-            d.tree_secs[i] += secs
-        if kwargs.get("dedup"):
-            d.tree_secs[0] += ts.dedup_s
-            d.n_dedup += ts.n_dedup
-        index = self.etb.take_dedup_index() if self.index_min_paths else None
-        if index:
-            d.index_secs += index.build_secs()
-            d.index_bytes = max(d.index_bytes, index.bytes())
-        d.secs_by_level[level - 1] += time.time() - start_s
-
-        if tree is None:
-            d.n_splits += 1
-            if self.log_breaker_progress:
-                print(f"{choices}: more than {max_paths} paths, splitting")
-            self.split_and_build(level, choices, arena)
-            return
-
-        d.n_paths += ts.n_paths
-        d.n_paths_uniq += ts.n_uniq
-        d.init_nodes = max(d.init_nodes, arena.num_nodes())
-        d.tree_bytes = max(d.tree_bytes, arena.bytes_allocated())
-        if self.log_breaker_progress:
-            print(f"{choices}: {tree.bound=}, {arena.num_nodes()} nodes")
-        self.index_ = index
-        self.attack_tree(tree, level, choices, arena)
-        self.index_ = None
-        if index:
-            d.dedup_secs += index.subtract_secs()
-            d.n_dedup += index.num_subtracted()
-
-    def split_and_build(
-        self,
-        level: int,
-        choices: list[tuple[int, int]],
-        arena: PyArena,
-    ) -> None:
-        """Like force_and_filter, but builds each child tree from scratch."""
-        cell = self.split_order[len(choices)]
-        cells = [*self.cells]
-        for c, letter in choices:
-            cells[c] = self.cells[c][letter]
-        choices.append(None)
-        for letter in range(len(self.cells[cell])):
-            cells[cell] = self.cells[cell][letter]
-            self.etb.parse_board(" ".join(cells))
-            choices[-1] = (cell, letter)
-            arena_level = arena.save_level()
-            self.build_and_attack(level + 1, choices, arena)
-            arena.reset_level(arena_level)
-        choices.pop()
 
     def attack_tree(
         self,

@@ -60,7 +60,7 @@ Peak RAM comes at the end of the tree build, when the path list (about 35% of pe
 
 - A merged class peaks at 1.1–1.5× its worst sibling in most groups, and 2.07× at worst (4.58 GB vs 2.21 GB).
 - Every merged class in the sample peaked **under 5 GB**. Forcing never went past the build peak. Plan for 5 GB per worker.
-- **If 5 GB per worker doesn't fit:** split-first builds (`--max_paths 20000000`, already on `split-first-build`) build one tree per letter of the first cell. They cut the peak 2.4–2.6× (for example 4.14 → 1.82 GB) at a cost of 2–6% more time on the classes they apply to. Measured before change 2. A class that gets split this way doesn't get change 2's index, because its child boards have a single-letter cell. `--dedup` still drops paths in those builds, but only for the first cell.
+- **If 5 GB per worker doesn't fit:** split-first builds (`--max_paths`) built one tree per letter of the first cell. They cut the peak 2.4–2.6× (for example 4.14 → 1.82 GB), at a cost of 2–6% more time on the classes they applied to (measured before change 2). This PR no longer includes them. A split class can't use change 2's index, because its child boards have a single-letter cell, and the largest classes are the ones that need both. The code is in de37321 if memory forces the issue.
 
 ### Implementation
 
@@ -215,7 +215,7 @@ That projects 162398 to about 755 s (2.6× over the depth-2 index alone) and 583
 - **The per-step ratios are paired** on the same 28 groups (see the summary for their CIs). The cumulative ratios against today chain those steps, so treat them as approximate.
 - **The hours are this machine's core-hours**, at 3 concurrent workers on Apple performance cores. Cloud vCPUs are usually slower per core, so scale by your own ratio. The ratios should carry over better than the absolute hours. #196's gains come from fewer cache misses and less allocation, which should help on x86 and Graviton as well, though by how much is unmeasured.
 - **For reference,** the historical full runs took 22,800 CPU-hours (ENABLE, older code), 9,049 (NASPA) and 7,716 (OSPD5). Those runs differ in code version and word list, so they aren't comparable to the numbers above. They do show that current code is about 8–9× faster than the old ENABLE run.
-- **Wall-clock time:** on 64 workers at this machine's per-core speed, ~660 CPU-hours is about 10 hours. With 5.5 GB per worker, that needs about 350 GB of RAM in total, or less with split-first builds turned on for the largest classes.
+- **Wall-clock time:** on 64 workers at this machine's per-core speed, ~660 CPU-hours is about 10 hours. With 5.5 GB per worker, that needs about 350 GB of RAM in total.
 
 ## Cost on EC2 spot instances
 
@@ -223,10 +223,10 @@ Spot prices are from instances.vantage.sh on 2026-12-20. The region isn't stated
 
 | Instance (64 vCPU) | Memory | Spot $/hr | Spot $/vCPU-hr | Fits the memory budget? |
 |---|---|---|---|---|
-| m8g.16xlarge (Graviton4) | 256 GiB | $1.20 | $0.0188 | Yes, with split-first builds (`--max_paths`) for the largest classes, which then lose the index |
+| m8g.16xlarge (Graviton4) | 256 GiB | $1.20 | $0.0188 | Tight: 4 GiB per vCPU. Run fewer workers than vCPUs, or bring back split-first builds and give up the index on the largest classes |
 | r8g.16xlarge (Graviton4) | 512 GiB | $1.42 | $0.0223 | Yes, as is |
 | c8g.16xlarge (Graviton4) | 128 GiB | $1.06 | $0.0166 | No: 2 GiB per vCPU is too tight |
-| m7a.16xlarge (AMD) | 256 GiB | $1.51 | $0.0236 | Yes, with split-first builds |
+| m7a.16xlarge (AMD) | 256 GiB | $1.51 | $0.0236 | Tight, as above |
 | m7i.16xlarge (Intel) | 256 GiB | $1.40 | $0.0219 | Yes, but each vCPU is a hyperthread |
 
 **Converting laptop hours to cloud vCPU-hours.** In August 2025, GCP C4 (Intel) ran 1.75–2.0× slower per thread than the M2 on board samples, and 2.6–3.4× slower on two hard classes. Graviton hasn't been measured. Its vCPUs are full cores, so 1.5–2.5× is a plausible guess. The table uses 2×, with a range for 1.5–3×.
@@ -297,7 +297,7 @@ Board testing is about 1% of the light stratum's time, but 38–50% of the heavy
 
 | Idea | Result | Why not |
 |---|---|---|
-| Split-first builds only (`--max_paths`) | Peak RAM 2.4–2.6× lower; 2–6% slower on big classes | Memory-only trade. Keep in reserve if 5 GB per worker doesn't fit. |
+| Split-first builds only (`--max_paths`) | Peak RAM 2.4–2.6× lower; 2–6% slower on big classes | Memory-only trade, and split classes lose change 2's index. Removed from this PR; the code is in de37321. |
 | Split-first + dedup by rebuilding children | Best policy 1.11× (CI 1.06–1.16); 0.69× two cells deep everywhere | Rebuilds cost too much. Change 2 gets the same bounds without them. |
 | #189 as written (full kept list + scan) | Same bounds as change 2 | Keeps 0.4–1.8 GB more per worker, on top of change 1's larger trees. |
 | Deriving child path lists from the parent's | Identical lists, 20–30× faster than searching the board again | Helps only split-first rebuilds. Tree construction (60% of a build) remains. |

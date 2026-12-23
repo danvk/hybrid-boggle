@@ -31,8 +31,6 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
       cell_to_order_[BucketBoggler<M, N>::SPLIT_ORDER[i]] = i;
     }
     used_ordered_ = 0;
-    max_paths_ = 0;
-    too_many_paths_ = false;
   }
   virtual ~OrderlyTreeBuilder() {}
 
@@ -50,10 +48,6 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
    * With more, it can be tighter: paths of the same word that only differ in those
    * cells collapse into one.
    *
-   * If max_paths > 0 and the board has more than that many word paths, this gives up
-   * and returns nullptr without building a tree. This lets callers fix a cell to each
-   * of its letters and build smaller trees instead.
-   *
    * If dedup is set, a path is dropped when another path of the same word uses a strict
    * subset of its (cell, letter) pairs. Any board with the longer path also has the
    * shorter one, and a word only scores once, so the tree is still an upper bound. This
@@ -64,10 +58,7 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
    * has more than one letter. Retrieve it with TakeDedupIndex().
    */
   const SumNode* BuildTree(
-      EvalNodeArena& arena,
-      uint64_t max_paths = 0,
-      bool dedup = false,
-      uint64_t index_min_paths = 0
+      EvalNodeArena& arena, bool dedup = false, uint64_t index_min_paths = 0
   );
 
   // The index from the last call to BuildTree, if it built one.
@@ -90,8 +81,6 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
   int choices_[M * N];         // cell order -> letter index
   int num_paths_;
   vector<WordPath> words_;
-  uint64_t max_paths_;
-  bool too_many_paths_;
   TreeBuilderStats stats_;
   unique_ptr<DedupIndex> index_;
 
@@ -124,7 +113,7 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
 
 template <int M, int N>
 const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
-    EvalNodeArena& arena, uint64_t max_paths, bool dedup, uint64_t index_min_paths
+    EvalNodeArena& arena, bool dedup, uint64_t index_min_paths
 ) {
   TreeBuilderStats stats{};
   index_.reset();
@@ -144,8 +133,6 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   // This is ~700MB for a 4x4 board, and only held temporarily.
   words_.clear();
   words_.reserve(20'000'000);
-  max_paths_ = max_paths;
-  too_many_paths_ = false;
 
   for (int cell = 0; cell < M * N; cell++) {
     DoAllDescents(cell, 0, 0, dict_, arena);
@@ -153,14 +140,6 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   auto end1 = chrono::high_resolution_clock::now();
   auto duration = chrono::duration_cast<chrono::milliseconds>(end1 - start).count();
   stats.collect_s = duration / 1000.0;
-
-  if (too_many_paths_) {
-    stats.n_paths = words_.size();
-    stats_ = stats;
-    words_.clear();
-    words_.shrink_to_fit();
-    return nullptr;
-  }
 
   if (words_.empty()) {
     // UniqueWordList and RangeToSumNode assume a non-empty word list.
@@ -232,9 +211,6 @@ template <int M, int N>
 void OrderlyTreeBuilder<M, N>::DoAllDescents(
     int cell, int n, int length, Trie* t, EvalNodeArena& arena
 ) {
-  if (too_many_paths_) {
-    return;
-  }
   char* c = &bd_[cell][0];
   int j = 0;
   while (*c) {
@@ -486,10 +462,6 @@ template <int M, int N>
 void OrderlyTreeBuilder<M, N>::AddWord(
     int* choices, unsigned int used_ordered, uint32_t word_id, int length
 ) {
-  if (max_paths_ && words_.size() >= max_paths_) {
-    too_many_paths_ = true;
-    return;
-  }
   words_.emplace_back(WordPath());
   WordPath& word = *words_.rbegin();
   const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;

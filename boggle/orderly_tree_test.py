@@ -282,26 +282,6 @@ def test_build_with_fixed_cell_matches_force(
             assert eval_all(direct, fixed_cells) == eval_all(forced, fixed_cells)
 
 
-@pytest.mark.parametrize("make_trie, get_tree_builder", OTB_PARAMS)
-def test_build_max_paths(make_trie, get_tree_builder):
-    trie = make_trie("testdata/boggle-words-9.txt")
-    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
-    otb = get_tree_builder(trie, dims=(3, 3))
-    assert otb.parse_board(board)
-    root_arena = otb.create_arena()
-    root = otb.build_tree(root_arena)
-    n_paths = otb.get_stats().n_paths
-    assert n_paths > 100
-
-    assert otb.build_tree(otb.create_arena(), max_paths=100) is None
-    assert otb.get_stats().n_paths == 100
-
-    t_arena = otb.create_arena()
-    t = otb.build_tree(t_arena, max_paths=n_paths)
-    assert t is not None
-    assert t.bound == root.bound
-
-
 def test_build_dedup():
     dims = (3, 3)
     trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python=False)

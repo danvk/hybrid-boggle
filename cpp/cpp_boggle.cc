@@ -36,7 +36,6 @@ void declare_tree_builder(py::module& m, const string& pyclass_name) {
           &TB::BuildTree,
           py::return_value_policy::reference,
           py::arg("arena"),
-          py::arg("max_paths") = 0,
           py::arg("dedup") = false,
           py::arg("index_min_paths") = 0
       )

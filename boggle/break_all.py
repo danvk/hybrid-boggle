@@ -187,8 +187,6 @@ def get_breaker(args) -> BreakingBundle:
             best_score,
             switchover_score=switchover_score,
             log_breaker_progress=args.log_breaker_progress,
-            max_paths=args.max_paths,
-            dedup=args.dedup,
             index_min_paths=0 if args.python else args.dedup_min_paths,
         )
     elif args.breaker == "ibuckets":
@@ -255,31 +253,13 @@ def main():
         "more slowly. The default is 1.7 * best_score.",
     )
     parser.add_argument(
-        "--max_paths",
-        type=int,
-        default=0,
-        help="If a board class has more word paths than this, build a separate tree for "
-        "each letter of its first cell instead of one big tree. This produces the same "
-        "results with much lower peak RAM for large classes, but is slower for small "
-        "ones. 20000000 is a reasonable value for 4x4. The default (0) never splits. "
-        "Only relevant with --breaker=hybrid.",
-    )
-    parser.add_argument(
-        "--dedup",
-        action="store_true",
-        help="When building a tree with some cells fixed, drop word paths that are "
-        "dominated by another path for the same word. This gives tighter bounds. Only "
-        "useful with --max_paths. Requires C++.",
-    )
-    parser.add_argument(
         "--dedup_min_paths",
         type=int,
         default=20_000_000,
         help="For classes with at least this many word paths, build an index of word "
         "paths that become dominated by another path for the same word once the first "
-        "two cells are forced, and drop them after forcing those cells. This gives the "
-        "same tighter bounds as --dedup without rebuilding trees, at the cost of building "
-        "the index. Below about 20M paths, building the index costs more than it saves. 0 turns it off. Requires C++.",
+        "two cells are forced, and drop them after forcing those cells. This tightens "
+        "the bounds of the forced trees, at the cost of building the index. Below about 20M paths, building the index costs more than it saves. 0 turns it off. Requires C++.",
     )
     parser.add_argument(
         "--breaker",

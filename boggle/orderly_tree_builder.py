@@ -58,14 +58,12 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         self.words_ = []
         self.stats_ = None
 
-    def build_tree(self, arena: PyArena = None, max_paths: int = 0):
+    def build_tree(self, arena: PyArena = None):
         """Build a tree for the current board class; see the C++ BuildTree."""
         stats = TreeBuilderStats(collect_s=0, sort_s=0, build_s=0, n_paths=0, n_uniq=0)
         self.used_ = 0
         self.used_ordered_ = 0
         self.num_letters = [len(cell) for cell in self.bd_]
-        self.max_paths_ = max_paths
-        self.too_many_paths_ = False
         choices = [0] * len(self.bd_)
 
         start = time.time()
@@ -74,10 +72,6 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         end1 = time.time()
         stats.collect_s = end1 - start
         stats.n_paths = len(self.words_)
-        if self.too_many_paths_:
-            self.words_ = []
-            self.stats_ = stats
-            return None
         if not self.words_:
             self.stats_ = stats
             return SumNode()
@@ -102,8 +96,6 @@ class OrderlyTreeBuilder(BoardClassBoggler):
     def do_all_descents(
         self, cell: int, length: int, t: PyTrie, choices: list[int], arena
     ):
-        if self.too_many_paths_:
-            return
         choices.append((cell, 0))
         for j, char in enumerate(self.bd_[cell]):
             cc = ord(char) - LETTER_A
@@ -135,18 +127,12 @@ class OrderlyTreeBuilder(BoardClassBoggler):
                 self.do_all_descents(idx, length, t, choices, arena)
 
         if t.is_word():
-            if self.max_paths_ and len(self.words_) >= self.max_paths_:
-                self.too_many_paths_ = True
-            else:
-                path = decode(
-                    self.used_ordered_,
-                    choices,
-                    SPLIT_ORDER[self.dims],
-                    self.num_letters,
-                )
-                self.words_.append(
-                    WordPath(path=path, word_id=t.word_id, points=SCORES[length])
-                )
+            path = decode(
+                self.used_ordered_, choices, SPLIT_ORDER[self.dims], self.num_letters
+            )
+            self.words_.append(
+                WordPath(path=path, word_id=t.word_id, points=SCORES[length])
+            )
 
         self.used_ordered_ ^= 1 << self.cell_to_order[cell]
         self.used_ ^= 1 << cell
