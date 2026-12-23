@@ -212,10 +212,9 @@ unsigned int ChoiceNode::ScoreWithForces(int cell, const vector<int>& forces) co
   return score;
 }
 
-// block-scope functions cannot be declared inline.
-inline uint16_t advance(
+// Push node's children onto the per-cell stacks. Reads only the node, not its children.
+inline void push_children(
     const SumNode* node,
-    int* sums,
     const ChoiceNode* stacks[MAX_CELLS][MAX_STACK_DEPTH],
     int stack_sizes[MAX_CELLS]
 ) {
@@ -223,14 +222,11 @@ inline uint16_t advance(
   int i = 0;
   while (remaining_mask) {
     int cell = std::countr_zero(remaining_mask);
-    auto child = node->children_[i++];
     auto n = stack_sizes[cell]++;
     assert(n < MAX_STACK_DEPTH);
-    stacks[cell][n] = child;
-    sums[cell] += child->Bound();
+    stacks[cell][n] = node->children_[i++];
     remaining_mask &= remaining_mask - 1;
   }
-  return node->points_;
 }
 
 vector<pair<int, string>> SumNode::OrderlyBound(
@@ -246,6 +242,7 @@ vector<pair<int, string>> SumNode::OrderlyBound(
   }
   vector<pair<int, int>> choices;
   vector<pair<int, string>> failures;
+  const int num_to_split = split_order.size();
 
   auto record_failure = [&](int bound) {
     string board(cells.size(), '.');
@@ -258,54 +255,77 @@ vector<pair<int, string>> SumNode::OrderlyBound(
     failures.push_back({bound, board});
   };
 
-  auto rec =
-      [&](auto&& self, int base_points, int num_splits, int* stack_sums) -> void {
-    int bound = base_points;
-    for (int i = num_splits; i < split_order.size(); ++i) {
-      bound += stack_sums[split_order[i]];
-    }
-    if (bound < cutoff) {
-      return;  // done!
-    }
-    if (num_splits == split_order.size()) {
-      record_failure(bound);
+  // `pending` is the sum of the bounds of every ChoiceNode on the stacks. Since a
+  // SumNode's bound is its points plus its children's bounds, it can be updated from
+  // the SumNode alone, without touching the ChoiceNodes until their cell is split.
+  // Callers only recurse when points + pending >= cutoff.
+  auto rec = [&](auto&& self, int points, int pending, int num_splits) -> void {
+    if (num_splits == num_to_split) {
+      record_failure(points + pending);
       return;
     }
 
-    int next_to_split = split_order[num_splits];
-    int base_stack_sizes[MAX_CELLS];
-    memcpy(base_stack_sizes, stack_sizes, sizeof(base_stack_sizes));
-    int base_sums[MAX_CELLS];
-    memcpy(base_sums, stack_sums, sizeof(base_sums));
+    const int cell = split_order[num_splits];
+    const ChoiceNode** stack = stacks[cell];
+    const int stack_size = stack_sizes[cell];
 
-    auto& next_stack = stacks[next_to_split];
-
-    int num_letters = cells[next_to_split].size();
-    for (int letter = 0; letter < num_letters; ++letter) {
-      if (letter > 0) {
-        // Restore state
-        memcpy(stack_sums, base_sums, sizeof(base_sums));
-        memcpy(stack_sizes, base_stack_sizes, sizeof(base_stack_sizes));
+    // One pass over every child gives each letter's points and bound, so letters
+    // that can't reach the cutoff are skipped without pushing anything.
+    int letter_points[32] = {};
+    int letter_bounds[32] = {};
+    int cell_bound = 0;
+    for (int i = 0; i < stack_size; i++) {
+      const ChoiceNode* choice = stack[i];
+      cell_bound += choice->bound_;
+      uint32_t letters = choice->child_letters_;
+      const SumNode* const* child = &choice->children_[0];
+      while (letters) {
+        int letter = std::countr_zero(letters);
+        const SumNode* c = *child++;
+        if (c) {
+          letter_points[letter] += c->points_;
+          letter_bounds[letter] += c->bound_;
+        }
+        letters &= letters - 1;
       }
-      choices.emplace_back(next_to_split, letter);
-      int points = base_points;
-      for (int i = 0; i < stack_sizes[next_to_split]; i++) {
-        auto choice_node = next_stack[i];
-        auto child = choice_node->GetChildForLetter(letter);
+    }
+    const int other_pending = pending - cell_bound;
+    const int base_bound = points + other_pending;
+
+    int base_stack_sizes[MAX_CELLS];
+    bool saved = false;
+    const int num_letters = cells[cell].size();
+    for (int letter = 0; letter < num_letters; ++letter) {
+      if (base_bound + letter_bounds[letter] < cutoff) {
+        continue;
+      }
+      if (saved) {
+        memcpy(stack_sizes, base_stack_sizes, sizeof(base_stack_sizes));
+      } else {
+        memcpy(base_stack_sizes, stack_sizes, sizeof(base_stack_sizes));
+        saved = true;
+      }
+      choices.emplace_back(cell, letter);
+      for (int i = 0; i < stack_size; i++) {
+        auto child = stack[i]->GetChildForLetter(letter);
         if (child) {
-          // visit_at_level[1 + num_splits] += 1;
-          points += advance(child, stack_sums, stacks, stack_sizes);
+          push_children(child, stacks, stack_sizes);
         }
       }
-      self(self, points, num_splits + 1, stack_sums);
+      self(
+          self,
+          points + letter_points[letter],
+          other_pending + letter_bounds[letter] - letter_points[letter],
+          num_splits + 1
+      );
       choices.pop_back();
     }
   };
 
-  int sums[MAX_CELLS];
-  memset(sums, 0, sizeof(sums));
-  auto base_points = advance(this, sums, stacks, stack_sizes);
-  rec(rec, base_points, 0, sums);
+  if (bound_ >= cutoff) {
+    push_children(this, stacks, stack_sizes);
+    rec(rec, points_, bound_ - points_, 0);
+  }
   return failures;
 }
 
@@ -314,61 +334,69 @@ SumNode* merge_orderly_tree_children(
     const SumNode* a,
     uint32_t b_child_cells,
     ChoiceNode* const* bc,
-    int num_bc,
     int b_points,
+    int b_bound,
     EvalNodeArena& arena
 );
 ChoiceNode* merge_orderly_choice_children(
-    int cell, const ChoiceNode* a, const ChoiceNode* b, EvalNodeArena& arena
+    const ChoiceNode* a, const ChoiceNode* b, EvalNodeArena& arena
 );
 
 ChoiceNode* merge_orderly_choice_children(
-    int cell, const ChoiceNode* a, const ChoiceNode* b, EvalNodeArena& arena
+    const ChoiceNode* a, const ChoiceNode* b, EvalNodeArena& arena
 ) {
-  uint32_t merged_letters = a->ChildLetters() | b->ChildLetters();
+  const uint32_t a_letters = a->ChildLetters();
+  const uint32_t b_letters = b->ChildLetters();
+  const uint32_t merged_letters = a_letters | b_letters;
   int num_children = std::popcount(merged_letters);
 
-  auto n = arena.NewChoiceNodeWithCapacity(num_children);
-  n->bound_ = 0;
+  auto n = arena.NewNodeWithCapacity<ChoiceNode>(num_children);
   n->child_letters_ = merged_letters;
 
+  uint32_t bound = 0;
   int out_i = 0;
+  const SumNode* const* a_child = &a->children_[0];
+  const SumNode* const* b_child = &b->children_[0];
   uint32_t remaining_bits = merged_letters;
   while (remaining_bits) {
-    int letter = std::countr_zero(remaining_bits);
-    auto a_child = a->GetChildForLetter(letter);
-    auto b_child = b->GetChildForLetter(letter);
-
-    SumNode* result_child = nullptr;
-    if (a_child && b_child) {
-      result_child = merge_orderly_tree(a_child, b_child, arena);
-    } else if (a_child) {
-      result_child = const_cast<SumNode*>(a_child);
-    } else if (b_child) {
-      result_child = const_cast<SumNode*>(b_child);
+    uint32_t bit = remaining_bits & -remaining_bits;
+    SumNode* result_child;
+    if ((a_letters & bit) && (b_letters & bit)) {
+      const SumNode* ac = *a_child++;
+      const SumNode* bc = *b_child++;
+      result_child = (ac && bc) ? merge_orderly_tree(ac, bc, arena)
+                                : const_cast<SumNode*>(ac ? ac : bc);
+    } else if (a_letters & bit) {
+      result_child = const_cast<SumNode*>(*a_child++);
+    } else {
+      result_child = const_cast<SumNode*>(*b_child++);
     }
 
     n->children_[out_i++] = result_child;
     if (result_child) {
-      n->bound_ = max(n->bound_, result_child->Bound());
+      bound = max(bound, result_child->Bound());
     }
-
     remaining_bits &= remaining_bits - 1;
   }
   assert(out_i == num_children);
+  n->bound_ = bound;
 
   return n;
 }
 
+// b_bound is b_points plus the bounds of the bc children. The merged node's bound is
+// computed from a's and b's bounds, so children taken from only one side are never
+// read.
 SumNode* merge_orderly_tree_children(
     const SumNode* a,
     uint32_t b_child_cells,
     ChoiceNode* const* bc,
-    int num_bc,
     int b_points,
+    int b_bound,
     EvalNodeArena& arena
 ) {
-  uint32_t merged_child_cells = a->ChildCells() | b_child_cells;
+  const uint32_t a_child_cells = a->ChildCells();
+  uint32_t merged_child_cells = a_child_cells | b_child_cells;
   int num_children = std::popcount(merged_child_cells);
 
   auto new_points = a->points_ + b_points;
@@ -376,42 +404,39 @@ SumNode* merge_orderly_tree_children(
     return arena.GetCanonicalNode(new_points);
   }
 
-  auto n = arena.NewSumNodeWithCapacity(num_children);
+  auto n = arena.NewNodeWithCapacity<SumNode>(num_children);
   n->points_ = new_points;
-  n->bound_ = n->points_;
   n->child_cells_ = merged_child_cells;
 
+  int bound = a->bound_ + b_bound;
   int out_i = 0;
+  ChoiceNode* const* ac = &a->children_[0];
   uint32_t remaining_bits = merged_child_cells;
-  int i_a = 0;
-  int i_b = 0;
   while (remaining_bits) {
-    int cell = std::countr_zero(remaining_bits);
-    bool in_a = (a->ChildCells() & (1 << cell));
-    bool in_b = (b_child_cells & (1 << cell));
-    ChoiceNode* merged = nullptr;
-    if (in_a && in_b) {
-      merged =
-          merge_orderly_choice_children(cell, a->children_[i_a++], bc[i_b++], arena);
-    } else if (in_a) {
-      merged = a->children_[i_a++];
-    } else if (in_b) {
-      merged = bc[i_b++];
+    uint32_t bit = remaining_bits & -remaining_bits;
+    ChoiceNode* merged;
+    if ((a_child_cells & bit) && (b_child_cells & bit)) {
+      const ChoiceNode* a_choice = *ac++;
+      const ChoiceNode* b_choice = *bc++;
+      merged = merge_orderly_choice_children(a_choice, b_choice, arena);
+      bound += merged->bound_ - a_choice->bound_ - b_choice->bound_;
+    } else if (a_child_cells & bit) {
+      merged = *ac++;
+    } else {
+      merged = *bc++;
     }
     n->children_[out_i++] = merged;
-    if (merged) {
-      n->bound_ += merged->Bound();
-    }
     remaining_bits &= remaining_bits - 1;
   }
   assert(out_i == num_children);
+  n->bound_ = bound;
 
   return n;
 }
 
 SumNode* merge_orderly_tree(const SumNode* a, const SumNode* b, EvalNodeArena& arena) {
   return merge_orderly_tree_children(
-      a, b->ChildCells(), &b->children_[0], b->NumChildren(), b->points_, arena
+      a, b->ChildCells(), &b->children_[0], b->points_, b->bound_, arena
   );
 }
 
@@ -453,13 +478,12 @@ const SumNode* SumNode::OrderlyForceCell(
 
   auto child = top_choice->GetChildForLetter(letter);
   if (child) {
-    int non_cell_points = points_;
     return merge_orderly_tree_children(
         child,
         non_cell_child_cells,
         non_cell_children,
-        non_cell_children_count,
-        non_cell_points,
+        points_,
+        bound_ - top_choice->bound_,
         arena
     );
   }

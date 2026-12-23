@@ -819,26 +819,24 @@ SumNode* OrderlyTreeBuilder<M, N>::RangeToSumNode(
     return arena.GetCanonicalNode(points);
   }
 
-  // Use extract_equal_ranges for large ranges
   const int idx = 2 * depth;
-  auto ranges = equal_ranges(words, idx, start, end);
+  EqualRange ranges[32];
+  const int num_ranges = equal_ranges_into(words, idx, start, end, ranges, 32);
 
-  auto node = arena.NewSumNodeWithCapacity(ranges.size());
+  auto node = arena.NewSumNodeWithCapacity(num_ranges);
   node->bound_ = node->points_ = points;
 
   uint32_t child_cells = 0;
-  vector<ChoiceNode*> children;
-  children.reserve(ranges.size());
-  for (int i = 0; i < ranges.size(); i++) {
+  for (int i = 0; i < num_ranges; i++) {
     const auto& [cell, range_start, range_end] = ranges[i];
     child_cells |= (1 << (cell - 1));
 
     auto child =
         RangeToChoiceNode(cell - 1, words, {range_start, range_end}, depth, arena);
-    children.push_back(child);
+    node->children_[i] = child;
     node->bound_ += child->bound_;
   }
-  node->SetChildren(child_cells, children);
+  node->child_cells_ = child_cells;
   return node;
 }
 
@@ -854,12 +852,13 @@ ChoiceNode* OrderlyTreeBuilder<M, N>::RangeToChoiceNode(
   int end = range.second;
 
   const auto idx = 2 * depth + 1;
-  auto ranges = equal_ranges(words, idx, start, end);
+  EqualRange ranges[32];
+  const int num_ranges = equal_ranges_into(words, idx, start, end, ranges, 32);
 
-  auto node = arena.NewChoiceNodeWithCapacity(ranges.size());
+  auto node = arena.NewChoiceNodeWithCapacity(num_ranges);
   node->bound_ = 0;
   uint32_t letter_mask = 0;
-  for (int i = 0; i < ranges.size(); i++) {
+  for (int i = 0; i < num_ranges; i++) {
     const auto& [letter, range_start, range_end] = ranges[i];
     letter_mask |= (1 << (letter - 1));
     auto child = RangeToSumNode(words, {range_start, range_end}, depth + 1, arena);

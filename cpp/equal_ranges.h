@@ -76,4 +76,38 @@ std::vector<std::tuple<int, int, int>> equal_ranges(
   }
 }
 
+struct EqualRange {
+  int value, start, end;
+};
+
+// Like equal_ranges, but writes into out (room for max_out ranges) and returns the
+// count, avoiding a heap allocation on the common small-range path.
+template <typename T>
+int equal_ranges_into(
+    const std::vector<T>& xs, int offset, int a, int b, EqualRange* out, int max_out
+) {
+  if (a >= b) return 0;
+  if (b - a >= 10'000) {
+    auto ranges = equal_ranges(xs, offset, a, b);
+    assert(ranges.size() <= max_out);
+    for (int i = 0; i < ranges.size(); i++) {
+      out[i] = {std::get<0>(ranges[i]), std::get<1>(ranges[i]), std::get<2>(ranges[i])};
+    }
+    return ranges.size();
+  }
+  int n = 0;
+  int last_val = -1;
+  for (int i = a; i < b; i++) {
+    int v = xs[i].path[offset];
+    if (v != last_val) {
+      assert(n < max_out);
+      out[n++] = {v, i, i + 1};
+      last_val = v;
+    } else {
+      out[n - 1].end = i + 1;
+    }
+  }
+  return n;
+}
+
 #endif  // EQUAL_RANGES_H
