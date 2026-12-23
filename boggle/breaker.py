@@ -85,6 +85,9 @@ class HybridBreakDetails(BreakDetails):
     """Number of calls to orderly_force"""
     n_builds: int
     """Number of calls to build_tree, including ones that gave up (see max_paths)"""
+    n_splits: int
+    """Number of builds that gave up because of max_paths, so their first unfixed cell
+    was split by building a tree for each letter. 0 means max_paths never triggered."""
     n_dedup: int
     """Number of word paths dropped because another path dominated them (see dedup and
     index_min_paths)"""
@@ -92,6 +95,11 @@ class HybridBreakDetails(BreakDetails):
     """Seconds spent building DedupIndexes (see index_min_paths)"""
     dedup_secs: float
     """Seconds spent subtracting dominated paths from forced trees"""
+    dedup_bound_before: int
+    """Sum of the bounds of the trees a DedupIndex subtracted from, before subtracting"""
+    dedup_bound_after: int
+    """The same sum after subtracting. Compare with dedup_bound_before to see how much
+    the index tightened bounds."""
     index_bytes: int
     """Largest DedupIndex"""
     max_multi: int
@@ -131,7 +139,6 @@ class HybridTreeBreaker:
         max_depth=None,
         max_paths: int = 0,
         dedup: bool = False,
-        split_depth: int = 0,
         index_min_paths: int = 0,
     ):
         """If max_paths > 0, a board class with more word paths than this is never built
@@ -140,9 +147,8 @@ class HybridTreeBreaker:
         This finds the same boards as forcing that cell, but it never has the whole
         class's tree in memory.
 
-        split_depth forces this splitting for the first split_depth cells, regardless
-        of max_paths. If dedup is set, trees built with some cells fixed drop paths
-        that are dominated by another path for the same word (C++ only).
+        If dedup is set, trees built with some cells fixed drop paths that are dominated
+        by another path for the same word (C++ only).
 
         If index_min_paths > 0, trees with at least this many word paths and no
         single-letter cells get a DedupIndex (C++ only). After the first two cells in
@@ -160,7 +166,6 @@ class HybridTreeBreaker:
         self.switchover_depth = max_depth or (dims[0] * dims[1] - 4)
         self.max_paths = max_paths
         self.dedup = dedup
-        self.split_depth = split_depth
         self.index_min_paths = index_min_paths
         self.index_ = None
         self.log_breaker_progress = log_breaker_progress
@@ -188,9 +193,12 @@ class HybridTreeBreaker:
             n_bound=0,
             n_force=0,
             n_builds=0,
+            n_splits=0,
             n_dedup=0,
             index_secs=0.0,
             dedup_secs=0.0,
+            dedup_bound_before=0,
+            dedup_bound_after=0,
             index_bytes=0,
             n_paths=0,
             n_paths_uniq=0,
@@ -218,9 +226,6 @@ class HybridTreeBreaker:
         choices: list[tuple[int, int]],
         arena: PyArena,
     ) -> None:
-        if len(choices) < self.split_depth:
-            self.split_and_build(level, choices, arena)
-            return
         start_s = time.time()
         can_split = len(choices) < self.switchover_depth
         max_paths = self.max_paths if can_split else 0
@@ -243,6 +248,7 @@ class HybridTreeBreaker:
         d.secs_by_level[level - 1] += time.time() - start_s
 
         if tree is None:
+            d.n_splits += 1
             if self.log_breaker_progress:
                 print(f"{choices}: more than {max_paths} paths, splitting")
             self.split_and_build(level, choices, arena)
@@ -327,7 +333,9 @@ class HybridTreeBreaker:
                 arena,
             )
             if subtree and letter0 is not None:
+                self.details_.dedup_bound_before += subtree.bound
                 subtree = index.subtract(subtree, letter0, letter, arena)
+                self.details_.dedup_bound_after += subtree.bound if subtree else 0
             self.details_.secs_by_level[level] += time.time() - start_s
 
             # subtree can be empty on truly dead-end paths

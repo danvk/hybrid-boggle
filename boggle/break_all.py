@@ -189,7 +189,6 @@ def get_breaker(args) -> BreakingBundle:
             log_breaker_progress=args.log_breaker_progress,
             max_paths=args.max_paths,
             dedup=args.dedup,
-            split_depth=args.split_depth,
             index_min_paths=0 if args.python else args.dedup_min_paths,
         )
     elif args.breaker == "ibuckets":
@@ -266,19 +265,11 @@ def main():
         "Only relevant with --breaker=hybrid.",
     )
     parser.add_argument(
-        "--split_depth",
-        type=int,
-        default=0,
-        help="Always build separate trees for each combination of letters on the first "
-        "split_depth cells, regardless of --max_paths. Only relevant with "
-        "--breaker=hybrid.",
-    )
-    parser.add_argument(
         "--dedup",
         action="store_true",
         help="When building a tree with some cells fixed, drop word paths that are "
         "dominated by another path for the same word. This gives tighter bounds. Only "
-        "useful with --max_paths or --split_depth. Requires C++.",
+        "useful with --max_paths. Requires C++.",
     )
     parser.add_argument(
         "--dedup_min_paths",

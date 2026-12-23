@@ -392,24 +392,28 @@ def test_dedup_index(scoring, dims, dict_file, num_classes):
             with pytest.raises(ValueError):
                 index.subtract(root, 0, -1, arena)
 
-            for l0 in range(len(cells[c0])):
-                forced = root.orderly_force_cell(c0, l0, arena)
-                for l1 in range(len(cells[c1])):
+            for letter0 in range(len(cells[c0])):
+                forced = root.orderly_force_cell(c0, letter0, arena)
+                for letter1 in range(len(cells[c1])):
                     fixed = [*cells]
-                    fixed[c0] = cells[c0][l0]
-                    fixed[c1] = cells[c1][l1]
+                    fixed[c0] = cells[c0][letter0]
+                    fixed[c1] = cells[c1][letter1]
                     assert ref_otb.parse_board(" ".join(fixed))
                     ref_arena = ref_otb.create_arena()
                     ref = ref_otb.build_tree(ref_arena, dedup=True)
                     if forced is None:
                         assert ref.bound == 0
                         continue
-                    forced2 = forced.orderly_force_cell(c1, l1, arena)
+                    forced2 = forced.orderly_force_cell(c1, letter1, arena)
                     if forced2 is None:
                         assert ref.bound == 0
                         continue
-                    tree = index.subtract(forced2, l0, l1, arena)
-                    assert tree_shape(tree) == tree_shape(ref), (cells, l0, l1)
+                    tree = index.subtract(forced2, letter0, letter1, arena)
+                    assert tree_shape(tree) == tree_shape(ref), (
+                        cells,
+                        letter0,
+                        letter1,
+                    )
                     n_changed += tree.bound < forced2.bound
         assert n_changed > 0
     finally:

@@ -78,9 +78,12 @@ def test_breaker(is_python):
             "n_bound": 3,
             "n_force": 1,
             "n_builds": 1,
+            "n_splits": 0,
             "n_dedup": 0,
             "index_secs": 0.0,
             "dedup_secs": 0.0,
+            "dedup_bound_before": 0,
+            "dedup_bound_after": 0,
             "index_bytes": 0,
             "max_multi": 18,
             "bound_secs": [],
@@ -112,6 +115,7 @@ def test_breaker_max_paths(is_python):
 
     base = run(0)
     assert base.n_builds == 1
+    assert base.n_splits == 0
     assert base.failures == snapshot(
         ["stseradlp", "stseraglp", "stseravlp", "stsareblp", "stsareblt"]
     )
@@ -119,6 +123,7 @@ def test_breaker_max_paths(is_python):
     # Only the full class is too big: splitting it by building is just like forcing.
     split = run(base.n_paths - 1)
     assert split.n_builds == 1 + len(board.split(" ")[4])
+    assert split.n_splits == 1
     assert split.n_force == base.n_force - 1
     assert split.n_bound == base.n_bound
     assert split.boards_to_test == base.boards_to_test
@@ -130,6 +135,7 @@ def test_breaker_max_paths(is_python):
     # a failure.
     deep = run(50)
     assert deep.n_builds > split.n_builds
+    assert deep.n_splits > 1
     assert deep.failures == base.failures
     assert deep.boards_to_test <= base.boards_to_test
 
@@ -137,7 +143,7 @@ def test_breaker_max_paths(is_python):
         # Dropping dominated paths gives tighter trees, but never misses a failure.
         for dedup in (
             run(base.n_paths - 1, dedup=True),
-            run(0, dedup=True, split_depth=2),
+            run(50, dedup=True),
         ):
             assert dedup.n_dedup > 0
             assert dedup.failures == base.failures
@@ -149,6 +155,7 @@ def test_breaker_max_paths(is_python):
         assert indexed.n_builds == 1
         assert indexed.n_dedup > 0
         assert indexed.index_bytes > 0
+        assert 0 < indexed.dedup_bound_after < indexed.dedup_bound_before
         assert indexed.failures == base.failures
         assert indexed.boards_to_test <= base.boards_to_test
         assert run(0, index_min_paths=base.n_paths + 1).n_dedup == 0
