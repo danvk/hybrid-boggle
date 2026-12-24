@@ -188,6 +188,7 @@ def get_breaker(args) -> BreakingBundle:
             switchover_score=switchover_score,
             log_breaker_progress=args.log_breaker_progress,
             index_min_paths=0 if args.python else args.dedup_min_paths,
+            split_order=args.split_order,
         )
     elif args.breaker == "ibuckets":
         etb = (PyBucketBoggler if args.python else cpp_bucket_boggler)(t, dims)
@@ -260,6 +261,16 @@ def main():
         "paths that become dominated by another path for the same word once the first "
         "two cells are forced, and drop them after forcing those cells. This tightens "
         "the bounds of the forced trees, at the cost of building the index. Below about 20M paths, building the index costs more than it saves. 0 turns it off. Requires C++.",
+    )
+    parser.add_argument(
+        "--split_order",
+        type=str,
+        choices=("fixed", "dynamic"),
+        default="dynamic",
+        help="Order in which to split cells. fixed always goes middle, edges, corners. "
+        "dynamic picks an order for each board class, which is usually faster. It only "
+        "differs from fixed for 4x4 classes with certain letter buckets. Only relevant "
+        "with --breaker=hybrid.",
     )
     parser.add_argument(
         "--breaker",

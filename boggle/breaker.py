@@ -19,13 +19,13 @@ import sys
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from typing import Optional
+from typing import Literal, Optional, Sequence
 
 from boggle.arena import PyArena
 from boggle.boggler import PyBoggler
 from boggle.eval_node import SumNode
 from boggle.orderly_tree_builder import OrderlyTreeBuilder
-from boggle.split_order import SPLIT_ORDER
+from boggle.split_order import SPLIT_ORDER, split_order_for_class
 
 
 def counter_to_array(c: Counter):
@@ -133,8 +133,13 @@ class HybridTreeBreaker:
         log_breaker_progress: bool,
         max_depth=None,
         index_min_paths: int = 0,
+        split_order: Literal["fixed", "dynamic"] | Sequence[int] = "dynamic",
     ):
-        """If index_min_paths > 0, board classes with at least this many word paths and
+        """split_order is the order in which to force cells: "fixed" is the standard order
+        for these dimensions, "dynamic" picks one for each board class, and a sequence of
+        cells is used as given. It affects speed, but not which boards are found.
+
+        If index_min_paths > 0, board classes with at least this many word paths and
         no single-letter cells get a DedupIndex (C++ only). After the first two cells in
         the split order are forced, it drops the word paths that another path for the
         same word dominates. The result is the tree that build_tree(dedup=True) would
@@ -146,7 +151,10 @@ class HybridTreeBreaker:
         self.details_ = None
         self.orig_reps_ = 0
         self.dims = dims
-        self.split_order = SPLIT_ORDER[dims]
+        self.dynamic_split_order = split_order == "dynamic"
+        self.split_order = (
+            SPLIT_ORDER[dims] if split_order in ("fixed", "dynamic") else split_order
+        )
         self.switchover_score = switchover_score
         self.switchover_depth = max_depth or (dims[0] * dims[1] - 4)
         self.index_min_paths = index_min_paths
@@ -154,6 +162,9 @@ class HybridTreeBreaker:
         self.log_breaker_progress = log_breaker_progress
 
     def SetBoard(self, board: str):
+        if self.dynamic_split_order:
+            self.split_order = split_order_for_class(board.split(" "), self.dims)
+        self.etb.set_split_order(self.split_order)
         return self.etb.parse_board(board)
 
     def Break(self) -> HybridBreakDetails:

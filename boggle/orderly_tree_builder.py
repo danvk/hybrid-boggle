@@ -51,12 +51,18 @@ class OrderlyTreeBuilder(BoardClassBoggler):
 
     def __init__(self, trie: PyTrie, dims: tuple[int, int] = (3, 3)):
         super().__init__(trie, dims)
-        self.cell_to_order = {cell: i for i, cell in enumerate(SPLIT_ORDER[dims])}
-        self.split_order = SPLIT_ORDER[dims]
+        self.set_split_order(SPLIT_ORDER[dims])
         self.lookup = make_lookup_table(trie)
         self.raw_multiboggle = False
         self.words_ = []
         self.stats_ = None
+
+    def set_split_order(self, split_order: Sequence[int]):
+        """Set the order in which cells are split, for trees built after this call."""
+        if sorted(split_order) != list(range(self.dims[0] * self.dims[1])):
+            raise ValueError("split order must be a permutation of the cells")
+        self.split_order = split_order
+        self.cell_to_order = {cell: i for i, cell in enumerate(split_order)}
 
     def build_tree(self, arena: PyArena = None):
         """Build a tree for the current board class; see the C++ BuildTree."""
@@ -128,7 +134,7 @@ class OrderlyTreeBuilder(BoardClassBoggler):
 
         if t.is_word():
             path = decode(
-                self.used_ordered_, choices, SPLIT_ORDER[self.dims], self.num_letters
+                self.used_ordered_, choices, self.split_order, self.num_letters
             )
             self.words_.append(
                 WordPath(path=path, word_id=t.word_id, points=SCORES[length])

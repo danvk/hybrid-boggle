@@ -1,3 +1,5 @@
+import random
+
 import pytest
 from cpp_boggle import Trie
 from inline_snapshot import snapshot
@@ -6,6 +8,7 @@ from boggle.boggler import PyBoggler
 from boggle.breaker import HybridTreeBreaker
 from boggle.dimensional_bogglers import cpp_orderly_tree_builder
 from boggle.orderly_tree_builder import OrderlyTreeBuilder
+from boggle.split_order import SPLIT_ORDER
 from boggle.trie import make_py_trie
 
 
@@ -126,3 +129,67 @@ def test_breaker_dedup_index(is_python):
         assert indexed.failures == base.failures
         assert indexed.boards_to_test <= base.boards_to_test
         assert run(index_min_paths=base.n_paths + 1).n_dedup == 0
+
+
+@pytest.mark.parametrize("is_python", [True, False])
+def test_breaker_split_order(is_python):
+    """The split order changes how long breaking takes, but not what it finds."""
+    dims = (3, 3)
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python)
+    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
+    boggler = PyBoggler(trie, dims=dims)
+
+    def run(split_order):
+        breaker = HybridTreeBreaker(
+            otb,
+            boggler,
+            dims,
+            330,
+            switchover_score=400,
+            log_breaker_progress=False,
+            split_order=split_order,
+        )
+        breaker.SetBoard(board)
+        return breaker.Break()
+
+    base = run("fixed")
+    assert base.failures
+    rng = random.Random(0)
+    for _ in range(3):
+        split_order = [*range(9)]
+        rng.shuffle(split_order)
+        details = run(split_order)
+        assert sorted(details.failures) == sorted(base.failures)
+        assert details.boards_to_test == base.boards_to_test
+        assert details.total_nodes != base.total_nodes
+
+
+def test_breaker_fixed_and_dynamic_order():
+    dims = (4, 4)
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python=False)
+    boggler = PyBoggler(trie, dims=dims)
+
+    def orders(split_order, boards):
+        breaker = HybridTreeBreaker(
+            otb,
+            boggler,
+            dims,
+            3500,
+            switchover_score=6000,
+            log_breaker_progress=False,
+            split_order=split_order,
+        )
+        out = []
+        for board in boards:
+            assert breaker.SetBoard(board)
+            out.append(breaker.split_order)
+        return out
+
+    rare_middle = " ".join(["aeijou"] * 5 + ["bcdfgmpqvwxz"] + ["hklnrsty"] * 10)
+    other_buckets = " ".join(["aeiou"] * 16)
+    fixed = SPLIT_ORDER[dims]
+    assert orders("fixed", [rare_middle, other_buckets]) == [fixed, fixed]
+    dynamic = orders("dynamic", [rare_middle, other_buckets, rare_middle])
+    assert dynamic[0] != fixed
+    assert dynamic[1] == fixed
+    assert dynamic[2] == dynamic[0]

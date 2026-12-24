@@ -1,8 +1,11 @@
 #ifndef ORDERLY_TREE_BUILDER_H
 #define ORDERLY_TREE_BUILDER_H
 
+#include <algorithm>
 #include <array>
 #include <iomanip>
+#include <numeric>
+#include <stdexcept>
 
 #include "constants.h"
 #include "dedup_index.h"
@@ -28,11 +31,26 @@ template <int M, int N>
 class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
  public:
   OrderlyTreeBuilder(Trie* t) : BoardClassBoggler<M, N>(t) {
-    for (int i = 0; i < M * N; i++) {
-      cell_to_order_[BucketBoggler<M, N>::SPLIT_ORDER[i]] = i;
-    }
+    const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
+    SetSplitOrder({std::begin(split_order), std::end(split_order)});
     used_ordered_ = 0;
   }
+
+  // Set the order in which cells are split, for trees built after this call.
+  void SetSplitOrder(const vector<int>& split_order) {
+    vector<int> cells(M * N);
+    std::iota(cells.begin(), cells.end(), 0);
+    if (!std::is_permutation(
+            split_order.begin(), split_order.end(), cells.begin(), cells.end()
+        )) {
+      throw invalid_argument("split order must be a permutation of the cells");
+    }
+    for (int i = 0; i < M * N; i++) {
+      split_order_[i] = split_order[i];
+      cell_to_order_[split_order[i]] = i;
+    }
+  }
+
   virtual ~OrderlyTreeBuilder() {}
 
   // These are "dependent names", see
@@ -77,6 +95,7 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
 
  private:
   SumNode* root_;
+  int split_order_[M * N];
   int cell_to_order_[M * N];
   unsigned int used_ordered_;  // used cells mapped to their split order
   int choices_[M * N];         // cell order -> letter index
@@ -491,13 +510,12 @@ void OrderlyTreeBuilder<M, N>::AddWord(
 ) {
   words_.emplace_back(WordPath());
   WordPath& word = *words_.rbegin();
-  const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
 
   int idx = 0;
   word.path.fill('\0');
   while (used_ordered) {
     int order_index = std::countr_zero(used_ordered);
-    int cell = split_order[order_index];
+    int cell = split_order_[order_index];
     int letter = choices[order_index];
     if (bd_[cell][1] == '\0') {
       used_ordered &= used_ordered - 1;
@@ -665,8 +683,7 @@ unique_ptr<DedupIndex> OrderlyTreeBuilder<M, N>::BuildDedupIndex(
       return nullptr;
     }
   }
-  const auto& split_order = BucketBoggler<M, N>::SPLIT_ORDER;
-  const int guard[2] = {split_order[0], split_order[1]};
+  const int guard[2] = {split_order_[0], split_order_[1]};
   auto index = make_unique<DedupIndex>(
       guard[0], strlen(bd_[guard[0]]), guard[1], strlen(bd_[guard[1]])
   );

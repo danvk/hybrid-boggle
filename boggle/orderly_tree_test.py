@@ -342,6 +342,7 @@ def random_class(rng: random.Random, num_cells: int, c0: int, c1: int) -> list[s
     return cells
 
 
+@pytest.mark.parametrize("shuffle_order", [False, True])
 @pytest.mark.parametrize("scoring", ["points", "words"])
 @pytest.mark.parametrize(
     "dims, dict_file, num_classes",
@@ -351,17 +352,22 @@ def random_class(rng: random.Random, num_cells: int, c0: int, c1: int) -> list[s
         ((4, 4), "wordlists/enable2k.txt", 4),
     ],
 )
-def test_dedup_index(scoring, dims, dict_file, num_classes):
+def test_dedup_index(scoring, dims, dict_file, num_classes, shuffle_order):
     """Forcing the first two cells and subtracting gives exactly the tree that you'd
     build with those cells fixed and dedup=True."""
     set_scoring(scoring)
     try:
         trie, otb = get_trie_otb(dict_file, dims, is_python=False)
         ref_trie, ref_otb = get_trie_otb(dict_file, dims, is_python=False)
-        c0, c1 = SPLIT_ORDER[dims][:2]
+        split_order = [*SPLIT_ORDER[dims]]
         rng = random.Random(f"{dims}{scoring}")
         n_changed = 0
         for _ in range(num_classes):
+            if shuffle_order:
+                rng.shuffle(split_order)
+                otb.set_split_order(split_order)
+                ref_otb.set_split_order(split_order)
+            c0, c1 = split_order[:2]
             cells = random_class(rng, dims[0] * dims[1], c0, c1)
             assert otb.parse_board(" ".join(cells))
             arena = otb.create_arena()
@@ -405,6 +411,14 @@ def test_dedup_index_single_letter_cell():
     assert otb.parse_board("lnrsy chkmpt lnrsy aeiou aeiou aeiou bdfgjvwxz lnrsy e")
     otb.build_tree(otb.create_arena(), index_min_paths=1)
     assert otb.take_dedup_index() is None
+
+
+@pytest.mark.parametrize("make_trie, get_tree_builder", OTB_PARAMS)
+def test_set_split_order_invalid(make_trie, get_tree_builder):
+    otb = get_tree_builder(make_trie("testdata/boggle-words-4.txt"), dims=(2, 2))
+    for order in ([0, 1, 2], [0, 1, 2, 2], [0, 1, 2, 4], [0, 1, 2, 3, 4]):
+        with pytest.raises(ValueError):
+            otb.set_split_order(order)
 
 
 # Invariants:
