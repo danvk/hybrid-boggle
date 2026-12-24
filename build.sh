@@ -1,4 +1,5 @@
 #!/bin/bash
+# Any arguments are passed on to the compiler, e.g. ./build.sh -DRELEASE_POISON
 
 c++ --version | grep Apple > /dev/null
 if [[ $? == 0 ]]; then
@@ -17,7 +18,7 @@ c++ -Wall -shared -std=c++20 -fPIC -march=native \
     $(poetry run python -m pybind11 --includes | perl -pe 's/-I/-isystem /g') \
     cpp_boggle.cc trie.cc arena.cc eval_node.cc symmetry.cc \
     -o ../cpp_boggle$(python3-config --extension-suffix) \
-    $EXTRA_FLAGS
+    $EXTRA_FLAGS "$@"
 
 # TODO: fix the sign-compare warnings
 # For sampling profiling:

@@ -24,6 +24,13 @@ jobs:
     - name: Set up C++ compiler
       run: sudo apt-get install -y g++
 
+    # This overwrites word paths as soon as they're released, so that a bug that reads
+    # them again fails the tests. The regular build below replaces it.
+    - name: Test with released memory poisoned
+      run: |
+        ./build.sh -DRELEASE_POISON
+        poetry run pytest boggle/orderly_tree_test.py boggle/breaker_test.py
+
     - name: Build C++ code
       run: ./build.sh
 
