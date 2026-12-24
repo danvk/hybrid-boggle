@@ -230,8 +230,10 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   duration = chrono::duration_cast<chrono::milliseconds>(end4 - end3).count();
   stats.build_s = duration / 1000.0;
 
+  // Give back the rest of the memory now, but keep the address range for the next
+  // build. Under QEMU, every new reservation of this size leaks about 20MB.
+  ReleaseWordsBefore(words_.size());
   words_.clear();
-  words_.shrink_to_fit();  // release memory ASAP
   stats_ = stats;
 
   // arena.PrintStats();
