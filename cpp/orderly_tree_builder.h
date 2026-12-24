@@ -9,6 +9,7 @@
 #include "equal_ranges.h"
 #include "eval_node.h"
 #include "ibuckets.h"
+#include "release_pages.h"
 
 using namespace std;
 
@@ -108,6 +109,25 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
       EvalNodeArena& arena
   );
 
+  // The tree is built from words_ strictly in order, so once the subtree for a range is
+  // done, nothing before its end is read again. Freeing the list as the tree grows
+  // keeps the two from both being in memory in full.
+  void ReleaseWordsBefore(int end) {
+    release_tip_ =
+        ReleasePages(release_tip_, reinterpret_cast<char*>(words_.data() + end));
+    released_to_ = end;
+  }
+
+  static constexpr size_t kReservePaths = 128'000'000;
+#ifdef RELEASE_POISON
+  static constexpr int kReleaseChunk = 1;
+#else
+  // Small enough that the integration test releases some of its list.
+  static constexpr int kReleaseChunk = 100'000;
+#endif
+  int released_to_;
+  char* release_tip_;
+
   void PrintWordList();
 };
 
@@ -129,10 +149,10 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   // auto duration = chrono::duration_cast<chrono::milliseconds>(end0 - start).count();
   // cout << "Count paths: " << duration << " ms" << endl;
 
-  // 20M is large enough to fit the word list for almost all boards.
-  // This is ~700MB for a 4x4 board, and only held temporarily.
+  // Growing the vector would briefly need room for two copies of the list, so reserve
+  // more than any board is likely to need. Unused capacity is only address space.
   words_.clear();
-  words_.reserve(20'000'000);
+  words_.reserve(kReservePaths);
 
   for (int cell = 0; cell < M * N; cell++) {
     DoAllDescents(cell, 0, 0, dict_, arena);
@@ -176,6 +196,13 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   duration = chrono::duration_cast<chrono::milliseconds>(end3 - end2).count();
   // stats.uniq_secs = duration / 1000.0;
   stats.n_uniq = words_.size();
+  // UniqueWordList leaves stale entries past the end.
+  ReleasePages(
+      reinterpret_cast<char*>(words_.data() + words_.size()),
+      reinterpret_cast<char*>(words_.data() + stats.n_paths)
+  );
+  released_to_ = 0;
+  release_tip_ = reinterpret_cast<char*>(words_.data());
   // PrintWordList();
 
   auto root = RangeToSumNode(words_, {0, words_.size()}, 0, arena);
@@ -864,6 +891,9 @@ ChoiceNode* OrderlyTreeBuilder<M, N>::RangeToChoiceNode(
     auto child = RangeToSumNode(words, {range_start, range_end}, depth + 1, arena);
     node->children_[i] = child;
     node->bound_ = max(node->bound_, (uint32_t)child->bound_);
+    if (range_end - released_to_ >= kReleaseChunk) {
+      ReleaseWordsBefore(range_end);
+    }
   }
   node->child_letters_ = letter_mask;
   return node;
