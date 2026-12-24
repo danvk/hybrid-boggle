@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 
 import argparse
-import atexit
 import glob
 import itertools
 import json
@@ -9,10 +8,13 @@ import math
 import multiprocessing
 import os
 import random
+import resource
+import sys
+import tempfile
 import time
+import uuid
 from dataclasses import dataclass
 
-from google.cloud import storage
 from tqdm import tqdm
 
 from boggle.args import (
@@ -22,6 +24,7 @@ from boggle.args import (
 from boggle.board_id import from_board_id, is_canonical_board_id, parse_classes
 from boggle.boggler import PyBoggler
 from boggle.breaker import HybridTreeBreaker
+from boggle.cloud_storage import download_dir, upload
 from boggle.dimensional_bogglers import (
     cpp_bucket_boggler,
     cpp_orderly_tree_builder,
@@ -53,7 +56,7 @@ def get_process_id():
 # Global variable to track the last upload time
 last_upload_time_secs = None
 
-MAX_GCS_UPLOAD_FREQUENCY_SECS = 60 * 10
+MAX_UPLOAD_FREQUENCY_SECS = 60 * 10
 
 
 def break_init(args, needs_canonical_filter):
@@ -67,40 +70,13 @@ def break_init(args, needs_canonical_filter):
     with open(f"{args.output_base}-{me}.ndjson", "w"):
         pass
     last_upload_time_secs = time.time()
-    atexit.register(final_sync)
 
 
-def upload_to_gcs(source_file_name: str, gcs_path: str):
-    """Uploads a file to the Google Cloud Storage bucket."""
-    gcs_bucket, gcs_prefix = parse_gcs_path(gcs_path)
-    storage_client = storage.Client()
-    bucket = storage_client.bucket(gcs_bucket)
-    blob = bucket.blob(gcs_prefix)
-    blob.upload_from_filename(source_file_name)
-    print(f"File {source_file_name} uploaded to {gcs_path}.")
-
-
-def download_from_gcs(gcs_path: str, local_dir: str):
-    """Downloads files from the Google Cloud Storage bucket."""
-    gcs_bucket, gcs_prefix = parse_gcs_path(gcs_path)
-    storage_client = storage.Client()
-    bucket = storage_client.bucket(gcs_bucket)
-    blobs = bucket.list_blobs(prefix=gcs_prefix)
-    for blob in blobs:
-        local_path = f"{local_dir}/{os.path.basename(blob.name)}"
-        blob.download_to_filename(local_path)
-        print(f"File {blob.name} downloaded to {local_path}.")
-
-
-def final_sync():
-    args = break_worker.args
-    me = get_process_id()
-    if args.gcs_path:
-        print(f"Performing final sync to GCS for process {me}")
-        upload_to_gcs(
-            f"{args.output_base}-{me}.ndjson",
-            f"{args.gcs_path}/{args.timestamp}.tasks-{me}.ndjson",
-        )
+def upload_results(args, process_id: int):
+    upload(
+        f"{args.output_base}-{process_id}.ndjson",
+        f"{args.cloud_path.rstrip('/')}/{args.run_id}.tasks-{process_id}.ndjson",
+    )
 
 
 def break_worker(task: str | int):
@@ -153,16 +129,13 @@ def break_worker(task: str | int):
             print(f"{task}: {board}")
             print(json.dumps(summary, indent=2))
 
-    # Upload the file to Google Cloud Storage if 10 minutes have passed
+    # Upload the results so far if 10 minutes have passed
     current_time_secs = time.time()
     if (
-        args.gcs_path
-        and current_time_secs - last_upload_time_secs >= MAX_GCS_UPLOAD_FREQUENCY_SECS
+        args.cloud_path
+        and current_time_secs - last_upload_time_secs >= MAX_UPLOAD_FREQUENCY_SECS
     ):
-        upload_to_gcs(
-            f"{args.output_base}-{me}.ndjson",
-            f"{args.gcs_path}/{args.timestamp}.tasks-{me}.ndjson",
-        )
+        upload_results(args, me)
         last_upload_time_secs = current_time_secs
 
     return details.failures
@@ -204,14 +177,21 @@ def get_breaker(args) -> BreakingBundle:
     return BreakingBundle(trie=t, etb=etb, boggler=boggler, breaker=breaker)
 
 
-def parse_gcs_path(gcs_path: str) -> tuple[str, str]:
-    """Parses the GCS path into bucket name and prefix."""
-    if not gcs_path.startswith("gs://"):
-        raise ValueError("GCS path must start with 'gs://'")
-    parts = gcs_path[5:].split("/", 1)
-    bucket_name = parts[0]
-    prefix = parts[1] if len(parts) > 1 else ""
-    return bucket_name, prefix
+def parse_shard(shard: str) -> tuple[int, int]:
+    """Parse "i/n", with 0 <= i < n."""
+    index, count = (int(x) for x in shard.split("/"))
+    if not 0 <= index < count:
+        raise ValueError(f"Expected i/n with 0 <= i < n, got {shard}")
+    return index, count
+
+
+def peak_memory_gb():
+    """Peak RSS of this process or of its largest worker, whichever is more."""
+    peak = max(
+        resource.getrusage(who).ru_maxrss
+        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+    )
+    return peak / (2**30 if sys.platform == "darwin" else 2**20)
 
 
 def main():
@@ -316,23 +296,34 @@ def main():
         help="Outputs will be written to output_base-thread_id.ndjson.",
     )
     parser.add_argument(
+        "--cloud_path",
         "--gcs_path",
         type=str,
-        help="Google Cloud Storage path to upload the results, e.g., 'gs://bucket/path'.",
+        help="Where to upload the results, e.g. 's3://bucket/path' or 'gs://bucket/path'. "
+        "Classes with results there already are skipped, so an interrupted run can be "
+        "restarted with the same command.",
+    )
+    parser.add_argument(
+        "--shard",
+        type=parse_shard,
+        metavar="I/N",
+        help="Only break every Nth class, starting with the Ith (from 0). This splits a "
+        "run across machines. Every shard needs the same arguments otherwise. Unless "
+        "--random_seed is set, it is set to 0 so that they agree on the order.",
     )
     args = parser.parse_args()
+    if args.shard and args.random_seed < 0:
+        args.random_seed = 0
     if args.random_seed >= 0:
         random.seed(args.random_seed)
 
-    # Generate a timestamp for the current run
-    args.timestamp = time.strftime("%Y%m%d-%H%M%S")
+    # Shards that share a cloud path may well start in the same second.
+    args.run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
 
-    # Download existing files from GCS bucket if gcs_path is provided
-    if args.gcs_path:
+    if args.cloud_path:
         assert not args.resume_from
-        local_resume_dir = "/tmp/resume_files"
-        os.makedirs(local_resume_dir, exist_ok=True)
-        download_from_gcs(args.gcs_path, local_resume_dir)
+        local_resume_dir = tempfile.mkdtemp(prefix="resume_files")
+        download_dir(args.cloud_path, local_resume_dir)
         args.resume_from = f"{local_resume_dir}/*"
 
     best_score = args.best_score
@@ -390,11 +381,18 @@ def main():
             random.shuffle(indices)
             # Filtering on the workers results in faster startup.
             needs_canonical_filter = True
-        indices = [idx for idx in indices if idx not in completed_ids]
         boards_type = "total" if needs_canonical_filter else "canonical"
         print(
             f"Found {len(indices)} {boards_type} boards in {time.time() - start_s:.02f}s."
         )
+
+    if args.shard:
+        shard_index, num_shards = args.shard
+        indices = indices[shard_index::num_shards]
+        print(f"Shard {shard_index} of {num_shards} has {len(indices)} boards.")
+    if completed_ids:
+        indices = [idx for idx in indices if idx not in completed_ids]
+        print(f"{len(indices)} boards are left to break.")
 
     start_s = time.time()
     good_boards = []
@@ -412,8 +410,15 @@ def main():
 
     good_boards = []
     # smoothing=0 means to show the average pace so far, which is the best estimator.
-    for winners in tqdm(it, smoothing=0, total=len(indices)):
-        good_boards.extend(winners)
+    try:
+        for winners in tqdm(it, smoothing=0, total=len(indices)):
+            good_boards.extend(winners)
+    finally:
+        # Do this here, rather than as the workers exit, so that a failed upload is an
+        # error. Otherwise the results could be lost without anyone noticing.
+        if args.cloud_path:
+            for process_id in range(1, args.num_threads + 1):
+                upload_results(args, process_id)
 
     end_s = time.time()
 
@@ -425,6 +430,9 @@ def main():
     if pool:
         pool.close()
         pool.join()
+
+    if not args.omit_times:
+        print(f"Peak memory of any process: {peak_memory_gb():.02f} GB")
 
 
 if __name__ == "__main__":
