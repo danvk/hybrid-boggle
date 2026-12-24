@@ -1,11 +1,15 @@
+import random
+
 import pytest
 from cpp_boggle import Trie
 from inline_snapshot import snapshot
 
+from boggle import breaker as breaker_module
 from boggle.boggler import PyBoggler
 from boggle.breaker import HybridTreeBreaker
 from boggle.dimensional_bogglers import cpp_orderly_tree_builder
 from boggle.orderly_tree_builder import OrderlyTreeBuilder
+from boggle.split_order import SPLIT_ORDER
 from boggle.trie import make_py_trie
 
 
@@ -126,3 +130,33 @@ def test_breaker_dedup_index(is_python):
         assert indexed.failures == base.failures
         assert indexed.boards_to_test <= base.boards_to_test
         assert run(index_min_paths=base.n_paths + 1).n_dedup == 0
+
+
+@pytest.mark.parametrize("is_python", [True, False])
+def test_breaker_split_order(is_python, monkeypatch):
+    """The split order changes how long breaking takes, but not what it finds."""
+    dims = (3, 3)
+    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python)
+    board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
+    boggler = PyBoggler(trie, dims=dims)
+
+    def run(split_order):
+        monkeypatch.setattr(
+            breaker_module, "split_order_for_class", lambda cells, dims: split_order
+        )
+        breaker = HybridTreeBreaker(
+            otb, boggler, dims, 330, switchover_score=400, log_breaker_progress=False
+        )
+        breaker.SetBoard(board)
+        return breaker.Break()
+
+    base = run(SPLIT_ORDER[dims])
+    assert base.failures
+    rng = random.Random(0)
+    for _ in range(3):
+        split_order = [*range(9)]
+        rng.shuffle(split_order)
+        details = run(split_order)
+        assert sorted(details.failures) == sorted(base.failures)
+        assert details.boards_to_test == base.boards_to_test
+        assert details.total_nodes != base.total_nodes

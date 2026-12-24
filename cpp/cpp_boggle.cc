@@ -39,6 +39,7 @@ void declare_tree_builder(py::module& m, const string& pyclass_name) {
           py::arg("dedup") = false,
           py::arg("index_min_paths") = 0
       )
+      .def("set_split_order", &TB::SetSplitOrder)
       .def("take_dedup_index", &TB::TakeDedupIndex)
       .def("parse_board", &TB::ParseBoard)
       .def("as_string", &TB::as_string)

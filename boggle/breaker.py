@@ -25,7 +25,7 @@ from boggle.arena import PyArena
 from boggle.boggler import PyBoggler
 from boggle.eval_node import SumNode
 from boggle.orderly_tree_builder import OrderlyTreeBuilder
-from boggle.split_order import SPLIT_ORDER
+from boggle.split_order import SPLIT_ORDER, split_order_for_class
 
 
 def counter_to_array(c: Counter):
@@ -154,6 +154,8 @@ class HybridTreeBreaker:
         self.log_breaker_progress = log_breaker_progress
 
     def SetBoard(self, board: str):
+        self.split_order = split_order_for_class(board.split(" "), self.dims)
+        self.etb.set_split_order(self.split_order)
         return self.etb.parse_board(board)
 
     def Break(self) -> HybridBreakDetails:
