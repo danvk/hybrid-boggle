@@ -314,8 +314,9 @@ def main():
     args = parser.parse_args()
     if args.shard and args.random_seed < 0:
         args.random_seed = 0
-    if args.random_seed >= 0:
-        random.seed(args.random_seed)
+    # Shards need to agree on the order, so don't use the global generator: boto3 draws from
+    # it when it downloads files.
+    rng = random.Random(args.random_seed if args.random_seed >= 0 else None)
 
     # Shards that share a cloud path may well start in the same second.
     args.run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
@@ -365,7 +366,7 @@ def main():
         start_s = time.time()
         if args.max_boards:
             # This is dramatically faster than slicing the full permutation array.
-            oversample = random.sample(range(max_index), k=16 * args.max_boards)
+            oversample = rng.sample(range(max_index), k=16 * args.max_boards)
             indices = (
                 idx
                 for idx in oversample
@@ -378,7 +379,7 @@ def main():
                 for idx in range(0, max_index)
                 # if is_canonical_board_id(num_classes, dims, idx)
             ]
-            random.shuffle(indices)
+            rng.shuffle(indices)
             # Filtering on the workers results in faster startup.
             needs_canonical_filter = True
         boards_type = "total" if needs_canonical_filter else "canonical"
@@ -423,7 +424,7 @@ def main():
     end_s = time.time()
 
     if not args.omit_times:
-        print(f"Broke {len(indices)} classes in {end_s-start_s:.02f}s.")
+        print(f"Broke {len(indices)} classes in {end_s - start_s:.02f}s.")
     print(f"Found {len(good_boards)} breaking failure(s):")
     print("\n".join(good_boards))
 
