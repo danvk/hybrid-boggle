@@ -212,14 +212,14 @@ Wordlist       | 4x4 | 5x5
 **ENABLE2K**   | ✅ `perslatgsineters` ([3625](https://www.danvk.org/boggle/?board=perslatgsineters))                  | ❓ `ligdrmanesietildsracsepes` ([10406](https://www.danvk.org/boggle/?board=ligdrmanesietildsracsepes))
 **NASPA23**    | ✅ `perslatgsineters` ([3923](https://www.danvk.org/boggle/?board=perslatgsineters&wordlist=naspa23)) | ❓ `ligdrmanesietildsracsepes` ([11371](https://www.danvk.org/boggle/?board=ligdrmanesietildsracsepes&wordlist=naspa23))
 **OSPD5**      | ✅ `segsrntreiaeslps` ([3827](https://www.danvk.org/boggle/?board=segsrntreiaeslps&wordlist=ospd5))   | ❓ `dlpmeseasicrtndoaiegsplsr` ([10473](https://www.danvk.org/boggle/?board=dlpmeseasicrtndoaiegsplsr&wordlist=ospd5))
-**TWL06**      | ❓ `aresstapenildres` ([3701](https://www.danvk.org/boggle/?board=aresstapenildres&wordlist=twl06))   | ❓ `rdgassentmliteicarsdseper` ([10769](https://www.danvk.org/boggle/?board=rdgassentmliteicarsdseper&wordlist=twl06))
+**TWL06**      | ✅ `aresstapenildres` ([3701](https://www.danvk.org/boggle/?board=aresstapenildres&wordlist=twl06))   | ❓ `rdgassentmliteicarsdseper` ([10769](https://www.danvk.org/boggle/?board=rdgassentmliteicarsdseper&wordlist=twl06))
 **YAWL**       | ❓ `bestlatepirsseng` ([4540](https://www.danvk.org/boggle/?board=bestlatepirsseng&wordlist=yawl))    | ❓ `degosrsniceitalstrepuopsd` ([13625](https://www.danvk.org/boggle/?board=degosrsniceitalstrepuopsd&wordlist=yawl))
 **SOWPODS**    | ❓ `bestlatepirsseng` ([4808](https://www.danvk.org/boggle/?board=bestlatepirsseng&wordlist=sowpods)) | ❓ `degosrsniceitalstrepuopsd` ([14488](https://www.danvk.org/boggle/?board=degosrsniceitalstrepuopsd&wordlist=sowpods))
 
 - ✅ means this is proven to be the globally optimal board via exhaustive search (`break_all.py`).
 - ❓ means that this is the best board found to date using [hill climbing] (`hillclimb.py`), but there may still be a better board out there. (Please send a pull request if you find a better one!)
 
-See [#154] for details on the OSPD5 run and [#159] for NASPA2023.
+See [#154] for details on the OSPD5 run, [#159] for NASPA2023 and [#202] for TWL06.
 
 The 3x3 and 3x4 results have all been proven:
 
@@ -238,6 +238,7 @@ You can find lists of the highest-scoring boards found via exhaustive search, as
 
 [#154]: https://github.com/danvk/hybrid-boggle/pull/154
 [#159]: https://github.com/danvk/hybrid-boggle/pull/159
+[#202]: https://github.com/danvk/hybrid-boggle/pull/202
 
 ## Side Quests
 
