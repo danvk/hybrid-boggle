@@ -187,11 +187,31 @@ To build the Docker image for AMD64 on a Mac, run:
 
 You can find builds of this image on dockerhub under [danvk/boggle].
 
+The C++ code is built for the CPU of the machine that builds the image. To run the image on other machines, set a target that they all support, e.g. `--build-arg BUILD_FLAGS=-march=x86-64-v3`.
+
 The image that was used to exhaustively search for the best 4x4 board was [danvk/boggle:2025-03-13]. The command used for that search was:
 
     poetry run python -m boggle.break_all 'aeijou bcdfgmpqvwxz hklnrsty, corner:aeiosuy bcdfghjklmnpqrtvwxz' 3500 --size 44 --switchover_score 8000 --num_threads 189
 
 Full per-task output available upon request (it's a ~600MB ndjson file).
+
+## Running on AWS Batch
+
+The scripts in [scripts/batch](scripts/batch) run `break_all` as a Batch array job on Graviton (ARM) machines. They need an existing Batch job queue.
+
+    # Once, with admin credentials: create the bucket, image repository and permissions.
+    scripts/batch/admin-setup.sh my-bucket my-iam-user
+
+    # Build and push an image of the current commit, which must be on GitHub.
+    scripts/batch/push-image.sh
+
+    # Split a run into 100 shards. Arguments after -- are for break_all.
+    poetry run scripts/batch/submit.py --run my-run --shards 100 --queue my-queue \
+        --image $(git rev-parse --short HEAD) --results s3://my-bucket/runs -- \
+        'aeijou bcdfgmpqvwxz hklnrsty, corner:abcdefghijklmnopqrstuvwxyz' 3500 \
+        --size 44 --switchover_score 6000
+
+Results go to `s3://my-bucket/runs/my-run/<shard>/`. Each shard uploads every ten minutes and when it finishes. A shard that loses its spot instance is retried and skips the classes it had already uploaded, and so does submitting the same command again.
 
 ## Guide to the Code
 
