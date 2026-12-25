@@ -6,7 +6,7 @@ All of these boards have been "canonicalized" to account for the various types o
 
 The [hillclimber] has a few parameters (pool size, excluded letters). The relevant command is included at the top of each file.
 
-The `most-words` directory contains the results of a search for boards with the most words, rather than the most points. This requires a patch to the `SCORES` array. See [`most-words` branch][mw].
+The `most-words` directory contains the results of a search for boards with the most words, rather than the most points. This requires a patch to the `SCORES` array. See [`most-words` branch][mw]. `best-boards-44-enable2k.txt` lists every 4x4 board with 1,120 or more words, found via exhaustive search.
 
 [mw]: https://github.com/danvk/hybrid-boggle/tree/most-words
 [hillclimber]: https://github.com/danvk/hybrid-boggle/blob/main/boggle/hillclimb.py
