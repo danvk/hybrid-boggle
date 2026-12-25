@@ -252,18 +252,18 @@ poetry run python -m boggle.hillclimb 20 --size 44 --pool_size 250 --scoring wor
 poetry run python -m boggle.break_all 'aeijou bcdfgmpqvwxz hklnrsty, corner:aeiosuy bcdfghjklmnpqrtvwxz' 1120 --size 44 --scoring words
 ```
 
-Here are the hill-climbing results for word-dense boards (number of words in parentheses):
+Here are the best word-dense boards (number of words in parentheses). As above, ✅ means proven via exhaustive search and ❓ means the best found by hill climbing:
 
 Wordlist | 4x4 | 5x5
 --: | -- | --
-**ENABLE2K** | ❓ `gesorntreaieslps` ([1158](https://www.danvk.org/boggle/?board=gesorntreaieslps))                  | ❓ `dlpmeseasicrtndoaiegsplsr` ([2552](https://www.danvk.org/boggle/?board=dlpmeseasicrtndoaiegsplsr))
+**ENABLE2K** | ✅ `gesorntreaieslps` ([1158](https://www.danvk.org/boggle/?board=gesorntreaieslps))                  | ❓ `dlpmeseasicrtndoaiegsplsr` ([2552](https://www.danvk.org/boggle/?board=dlpmeseasicrtndoaiegsplsr))
 **NASPA23**  | ❓ `gesorntreaiespls` ([1229](https://www.danvk.org/boggle/?board=gesorntreaiespls&wordlist=naspa23)) | ❓ `dlpmeseasicrtndoaiegsplsr` ([2748](https://www.danvk.org/boggle/?board=dlpmeseasicrtndoaiegsplsr&wordlist=naspa23))
 **OSPD5**    | ❓ `gesorntreaiespls` ([1211](https://www.danvk.org/boggle/?board=gesorntreaiespls&wordlist=ospd5))   | ❓ `aocespsrapmetildaneslsgdr` ([2638](https://www.danvk.org/boggle/?board=aocespsrapmetildaneslsgdr&wordlist=ospd5))
 **TWL06**    | ❓ `gesorntreaieslps` ([1182](https://www.danvk.org/boggle/?board=gesorntreaieslps&wordlist=twl06))   | ❓ `lmidnsaesogntrcdeiaerslps` ([2584](https://www.danvk.org/boggle/?board=rdgassentmliteicarsdseper&wordlist=twl06))
 **YAWL**     | ❓ `sdestrnteiaespls` ([1458](https://www.danvk.org/boggle/?board=sdestrnteiaespls&wordlist=yawl))    | ❓ `dlpmeseasicrtndoaiegsplsr` ([3278](https://www.danvk.org/boggle/?board=dlpmeseasicrtndoaiegsplsr&wordlist=yawl))
 **SOWPODS**  | ❓ `sdestrnteiaespls` ([1514](https://www.danvk.org/boggle/?board=sdestrnteiaespls&wordlist=sowpods)) | ❓ `lmidnsaesogntrcdeiaerslps` ([3390](https://www.danvk.org/boggle/?board=lmidnsaesogntrcdeiaerslps&wordlist=sowpods))
 
-`gesorntreaieslps` is also in the [top ten] for ENABLE2K for points. I've [confirmed] that the 3x4 hill-climbing winner for ENABLE2K is also the global optimum, which suggests that at least the 4x4 boards are likely to be global optima as well. (These are based on 10 hillclimbing runs; the 5x5 boards may shift with a deeper search.) Full results are in the [`results`](/results) directory.
+An exhaustive search has proven that `gesorntreaieslps` has the most words of any 4x4 board for ENABLE2K. It found [32 boards] with 1,120 or more words, exactly the same ones as hill climbing, which suggests that the other 4x4 boards are likely to be global optima as well. (These are based on 10 hillclimbing runs; the 5x5 boards may shift with a deeper search.) I've also [confirmed] that the 3x4 hill-climbing winner for ENABLE2K is the global optimum. `gesorntreaieslps` is also in the [top ten] for ENABLE2K for points. Full results are in the [`results`](/results) directory.
 
 ### Highest-scoring boards containing a 16- or 17-letter word
 
@@ -300,6 +300,7 @@ This analysis only works with ENABLE2K and YAWL. It's impossible for the other w
 [orderly trees]: https://www.danvk.org/2025/02/21/orderly-boggle.html#orderly-trees
 [Hamiltonian cycles]: https://en.wikipedia.org/wiki/Hamiltonian_path
 [top ten]: https://github.com/danvk/hybrid-boggle/blob/main/results/best-boards-4x4.enable2k.txt
+[32 boards]: /results/most-words/best-boards-44-enable2k.txt
 [confirmed]: https://github.com/danvk/hybrid-boggle/issues/132#issuecomment-2887347092
 [Financial Times]: https://www.ft.com/content/0ab64ced-1ed1-466d-acd3-78510d10c3a1
 [archive]: https://archive.ph/siaAO
