@@ -33,7 +33,11 @@ def main():
     parser.add_argument("--region", default="us-west-2")
     parser.add_argument("--vcpus", type=int, default=1)
     parser.add_argument(
-        "--memory", type=int, default=7000, help="Hard limit for each shard, in MiB"
+        "--memory",
+        type=int,
+        default=7500,
+        help="Hard limit for each shard, in MiB. The default fits four shards on a 32 GB "
+        "machine, but 8192 would only fit three.",
     )
     parser.add_argument(
         "--timeout_hours", type=float, default=12, help="Limit for each attempt"
