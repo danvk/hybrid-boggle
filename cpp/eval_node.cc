@@ -278,14 +278,12 @@ vector<pair<int, string>> SumNode::OrderlyBound(
       const ChoiceNode* choice = stack[i];
       cell_bound += choice->bound_;
       uint32_t letters = choice->child_letters_;
-      const SumNode* const* child = &choice->children_[0];
+      const NodeRef<SumNode>* child = choice->children_;
       while (letters) {
         int letter = std::countr_zero(letters);
         const SumNode* c = *child++;
-        if (c) {
-          letter_points[letter] += c->points_;
-          letter_bounds[letter] += c->bound_;
-        }
+        letter_points[letter] += c->points_;
+        letter_bounds[letter] += c->bound_;
         letters &= letters - 1;
       }
     }
@@ -330,17 +328,6 @@ vector<pair<int, string>> SumNode::OrderlyBound(
 }
 
 SumNode* merge_orderly_tree(const SumNode* a, const SumNode* b, EvalNodeArena& arena);
-SumNode* merge_orderly_tree_children(
-    const SumNode* a,
-    uint32_t b_child_cells,
-    ChoiceNode* const* bc,
-    int b_points,
-    int b_bound,
-    EvalNodeArena& arena
-);
-ChoiceNode* merge_orderly_choice_children(
-    const ChoiceNode* a, const ChoiceNode* b, EvalNodeArena& arena
-);
 
 ChoiceNode* merge_orderly_choice_children(
     const ChoiceNode* a, const ChoiceNode* b, EvalNodeArena& arena
@@ -355,27 +342,22 @@ ChoiceNode* merge_orderly_choice_children(
 
   uint32_t bound = 0;
   int out_i = 0;
-  const SumNode* const* a_child = &a->children_[0];
-  const SumNode* const* b_child = &b->children_[0];
+  const NodeRef<SumNode>* a_child = a->children_;
+  const NodeRef<SumNode>* b_child = b->children_;
   uint32_t remaining_bits = merged_letters;
   while (remaining_bits) {
     uint32_t bit = remaining_bits & -remaining_bits;
     SumNode* result_child;
     if ((a_letters & bit) && (b_letters & bit)) {
-      const SumNode* ac = *a_child++;
-      const SumNode* bc = *b_child++;
-      result_child = (ac && bc) ? merge_orderly_tree(ac, bc, arena)
-                                : const_cast<SumNode*>(ac ? ac : bc);
+      result_child = merge_orderly_tree(*a_child++, *b_child++, arena);
     } else if (a_letters & bit) {
-      result_child = const_cast<SumNode*>(*a_child++);
+      result_child = *a_child++;
     } else {
-      result_child = const_cast<SumNode*>(*b_child++);
+      result_child = *b_child++;
     }
 
     n->children_[out_i++] = result_child;
-    if (result_child) {
-      bound = max(bound, result_child->Bound());
-    }
+    bound = max(bound, result_child->Bound());
     remaining_bits &= remaining_bits - 1;
   }
   assert(out_i == num_children);
@@ -386,11 +368,12 @@ ChoiceNode* merge_orderly_choice_children(
 
 // b_bound is b_points plus the bounds of the bc children. The merged node's bound is
 // computed from a's and b's bounds, so children taken from only one side are never
-// read.
+// read. ChildPtr points to either ChoiceNode*s or the links in another node.
+template <typename ChildPtr>
 SumNode* merge_orderly_tree_children(
     const SumNode* a,
     uint32_t b_child_cells,
-    ChoiceNode* const* bc,
+    ChildPtr bc,
     int b_points,
     int b_bound,
     EvalNodeArena& arena
@@ -410,7 +393,7 @@ SumNode* merge_orderly_tree_children(
 
   int bound = a->bound_ + b_bound;
   int out_i = 0;
-  ChoiceNode* const* ac = &a->children_[0];
+  const NodeRef<ChoiceNode>* ac = a->children_;
   uint32_t remaining_bits = merged_child_cells;
   while (remaining_bits) {
     uint32_t bit = remaining_bits & -remaining_bits;
@@ -436,7 +419,7 @@ SumNode* merge_orderly_tree_children(
 
 SumNode* merge_orderly_tree(const SumNode* a, const SumNode* b, EvalNodeArena& arena) {
   return merge_orderly_tree_children(
-      a, b->ChildCells(), &b->children_[0], b->points_, b->bound_, arena
+      a, b->ChildCells(), b->children_, b->points_, b->bound_, arena
   );
 }
 
@@ -444,7 +427,7 @@ void SumNode::SetChildren(uint32_t child_cells, std::span<ChoiceNode* const> chi
   child_cells_ = child_cells;
   int num_children = NumChildren();
   assert(children.size() == num_children);
-  memcpy(&children_[0], children.data(), num_children * sizeof(ChoiceNode*));
+  std::copy(children.begin(), children.end(), children_);
 }
 
 const SumNode* SumNode::OrderlyForceCell(
@@ -463,7 +446,7 @@ const SumNode* SumNode::OrderlyForceCell(
   int child_idx = 0;
   while (remaining_mask) {
     int child_cell = std::countr_zero(remaining_mask);
-    auto& child = children_[child_idx++];
+    ChoiceNode* child = children_[child_idx++];
     if (child_cell == cell) {
       top_choice = child;
     } else {

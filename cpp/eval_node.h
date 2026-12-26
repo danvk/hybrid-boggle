@@ -13,10 +13,15 @@
 #include <vector>
 
 #include "arena.h"
+#include "node_ref.h"
 
 using namespace std;
 
 class EvalNodeArena;
+
+// Nodes are an 8-byte header followed by 4-byte child links, so they can only be
+// aligned to 4 bytes.
+#pragma pack(push, 4)
 
 class SumNode {
  public:
@@ -26,7 +31,7 @@ class SumNode {
   uint64_t points_ : 16;
   uint64_t bound_ : 23;
   uint64_t child_cells_ : 25;
-  ChoiceNode* children_[];
+  NodeRef<ChoiceNode> children_[];
 
   void PrintJSON(int cell, int letter) const;
 
@@ -68,7 +73,7 @@ class ChoiceNode {
 
   uint32_t bound_;
   uint32_t child_letters_;
-  SumNode* children_[];
+  NodeRef<SumNode> children_[];
 
   int NumChildren() const { return std::popcount(child_letters_); }
   uint32_t Bound() const { return bound_; }
@@ -91,5 +96,10 @@ class ChoiceNode {
 
  private:
 };
+
+#pragma pack(pop)
+
+static_assert(sizeof(SumNode) == 8 && alignof(SumNode) == 4);
+static_assert(sizeof(ChoiceNode) == 8 && alignof(ChoiceNode) == 4);
 
 #endif  // EVAL_NODE_H

@@ -16,21 +16,30 @@ using namespace std;
 class ChoiceNode;
 class SumNode;
 
-// Allocate this much memory at once.
-const uint64_t EVAL_NODE_ARENA_BUFFER_SIZE = 64 << 20;
+// Address space for each arena. Only the part that's been written takes up memory.
+// NodeRef can't reach further than this.
+const uint64_t EVAL_NODE_ARENA_SIZE = 8ull << 30;
+// Granularity of BytesAllocated().
+const uint64_t EVAL_NODE_ARENA_CHUNK = 64 << 20;
 
 constexpr int NUM_INTERNED = 128;
 
+// Nodes live in a single address range because they link to each other by distance.
 class EvalNodeArena {
  public:
   EvalNodeArena();
   ~EvalNodeArena();
+  EvalNodeArena(const EvalNodeArena&) = delete;
+  EvalNodeArena& operator=(const EvalNodeArena&) = delete;
 
   uint64_t NumNodes() { return num_nodes_; }
-  uint64_t BytesAllocated() { return buffers_.size() * EVAL_NODE_ARENA_BUFFER_SIZE; }
+  uint64_t BytesAllocated() { return allocated_; }
 
-  pair<int, int> SaveLevel();
-  void ResetLevel(pair<int, int> level);
+  uint64_t SaveLevel() { return tip_; }
+  void ResetLevel(uint64_t level) {
+    assert(level <= tip_);
+    tip_ = level;
+  }
 
   template <typename T>
   T* NewNodeWithCapacity(uint8_t capacity);
@@ -45,15 +54,13 @@ class EvalNodeArena {
 
   // For testing
   SumNode* NewRootNodeWithCapacity(uint8_t capacity);
-  void PrintStats();
 
  private:
-  void AddBuffer();
-  vector<char*> buffers_;
+  void Grow();
+  char* base_;
   uint64_t num_nodes_;
-  int cur_buffer_;
-  int tip_;
-  vector<pair<int, int>> watermarks_;
+  uint64_t tip_;
+  uint64_t allocated_;  // the highest that tip_ has been, rounded up to a whole chunk
   vector<SumNode*> canonical_nodes_;
 };
 
@@ -62,16 +69,12 @@ unique_ptr<EvalNodeArena> create_eval_node_arena();
 template <typename T>
 T* EvalNodeArena::NewNodeWithCapacity(uint8_t capacity) {
   num_nodes_++;
-  int size = sizeof(T) + capacity * sizeof(T::children_[0]);
-  // cout << "sizeof(EvalNode)=" << sizeof(EvalNode) << " size: " << size << endl;
-  if (tip_ + size > EVAL_NODE_ARENA_BUFFER_SIZE) {
-    AddBuffer();
+  char* buf = base_ + tip_;
+  tip_ += sizeof(T) + capacity * sizeof(T::children_[0]);
+  if (tip_ > allocated_) {
+    Grow();
   }
-  char* buf = &buffers_[cur_buffer_][tip_];
-  T* n = new (buf) T;
-  // TODO: update tip_ to enforce alignment
-  tip_ += size;
-  return n;
+  return new (buf) T;
 }
 
 #endif
