@@ -231,7 +231,7 @@ inline SumNode* DedupIndex::SubtractSum(
 
   int num_children = t->NumChildren();
   ChoiceNode* children[MAX_CELLS];
-  memcpy(children, t->children_, num_children * sizeof(ChoiceNode*));
+  copy_n(t->children_, num_children, children);
   uint32_t child_cells = t->child_cells_;
   for (const Drop* range_start = begin; range_start < end;) {
     int cell = range_start->path[idx] - 1;
@@ -284,7 +284,7 @@ inline ChoiceNode* DedupIndex::SubtractChoice(
   const int idx = 2 * depth + 1;
   int num_children = c->NumChildren();
   SumNode* children[32];
-  memcpy(children, c->children_, num_children * sizeof(SumNode*));
+  copy_n(c->children_, num_children, children);
   uint32_t child_letters = c->child_letters_;
   for (const Drop* range_start = begin; range_start < end;) {
     int letter = range_start->path[idx] - 1;
