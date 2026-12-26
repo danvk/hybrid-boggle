@@ -8,28 +8,37 @@
 #include "eval_node.h"
 #include "release_pages.h"
 
-// Address ranges from arenas that are gone. Under QEMU, every new reservation of this
-// size leaks tens of megabytes, so they're reused.
+// Address ranges from arenas that are gone. They're reused because, under QEMU, every
+// call to mmap in TakeAddressRange leaks about 200 MB.
 static vector<char*> spare_ranges;
 
+// Returns EVAL_NODE_ARENA_SIZE bytes of address space, starting at a multiple of that.
 static char* TakeAddressRange() {
   if (!spare_ranges.empty()) {
     char* range = spare_ranges.back();
     spare_ranges.pop_back();
     return range;
   }
-  void* range = mmap(
+  // mmap can't align this much, so reserve twice the size and trim both ends.
+  void* mapped = mmap(
       nullptr,
-      EVAL_NODE_ARENA_SIZE,
+      2 * EVAL_NODE_ARENA_SIZE,
       PROT_READ | PROT_WRITE,
       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
       -1,
       0
   );
-  if (range == MAP_FAILED) {
+  if (mapped == MAP_FAILED) {
     throw bad_alloc();
   }
-  return static_cast<char*>(range);
+  char* start = static_cast<char*>(mapped);
+  uint64_t before = -reinterpret_cast<uintptr_t>(start) % EVAL_NODE_ARENA_SIZE;
+  char* range = start + before;
+  if (before) {
+    munmap(start, before);
+  }
+  munmap(range + EVAL_NODE_ARENA_SIZE, EVAL_NODE_ARENA_SIZE - before);
+  return range;
 }
 
 EvalNodeArena::EvalNodeArena()
@@ -53,7 +62,7 @@ unique_ptr<EvalNodeArena> create_eval_node_arena() {
 
 void EvalNodeArena::Grow() {
   if (tip_ > EVAL_NODE_ARENA_SIZE) {
-    throw runtime_error("EvalNodeArena: out of address space");
+    throw runtime_error("EvalNodeArena: tree is over the 16 GB limit");
   }
   while (allocated_ < tip_) {
     allocated_ += EVAL_NODE_ARENA_CHUNK;

@@ -11,20 +11,22 @@
 #include <variant>
 #include <vector>
 
+#include "node_ref.h"
+
 using namespace std;
 
 class ChoiceNode;
 class SumNode;
 
 // Address space for each arena. Only the part that's been written takes up memory.
-// NodeRef can't reach further than this.
-const uint64_t EVAL_NODE_ARENA_SIZE = 8ull << 30;
+const uint64_t EVAL_NODE_ARENA_SIZE = NODE_REF_RANGE;
 // Granularity of BytesAllocated().
 const uint64_t EVAL_NODE_ARENA_CHUNK = 64 << 20;
 
 constexpr int NUM_INTERNED = 128;
 
-// Nodes live in a single address range because they link to each other by distance.
+// Nodes live in a single address range because that's what NodeRef needs. This limits a
+// tree, along with everything that's forced from it, to 16 GB.
 class EvalNodeArena {
  public:
   EvalNodeArena();
