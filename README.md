@@ -21,6 +21,8 @@ For the full details, check out the work-in-progress paper, which I intend to ev
 
 📝 [A Computational Proof of the Highest-Scoring Boggle Board][paper] (arxiv.org, PDF, 2025)
 
+The code has gotten about 8x faster since then. See [Speedups since the paper](speedups-since-paper.md) for what changed.
+
 The general approach is [branch and bound][bnb]:
 
 - Find a very high-scoring board using [simulated annealing] or [hill climbing]. Call its score `S`.
