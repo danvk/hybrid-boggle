@@ -13,7 +13,9 @@
 #include <vector>
 
 #include "arena.h"
+#include "constants.h"
 #include "node_ref.h"
+#include "word_sets.h"
 
 using namespace std;
 
@@ -23,14 +25,19 @@ class EvalNodeArena;
 // aligned to 4 bytes.
 #pragma pack(push, 4)
 
+constexpr int BOUND_BITS = 19;
+constexpr uint32_t MAX_BOUND = (1 << BOUND_BITS) - 1;
+
 class SumNode {
  public:
-  SumNode() : points_(0), bound_(0), child_cells_(0) {}
+  SumNode() : words_(0), bound_(0), child_cells_(0) {}
   ~SumNode() {}
 
-  uint64_t points_ : 16;
-  uint64_t bound_ : 23;
-  uint64_t child_cells_ : 25;
+  // The words that end at _this_ node, not its children. If the arena uses word sets,
+  // this is the number of a set. Otherwise it's just their points.
+  uint64_t words_ : WORD_SET_BITS;
+  uint64_t bound_ : BOUND_BITS;
+  uint64_t child_cells_ : MAX_CELLS;
   NodeRef<ChoiceNode> children_[];
 
   void PrintJSON(int cell, int letter) const;
@@ -46,7 +53,10 @@ class SumNode {
   int NodeCount() const;
   int WordCount() const;
   uint32_t Bound() const { return bound_; }
-  uint16_t Points() const { return points_; }
+  uint32_t Points() const {
+    const WordSets* word_sets = EvalNodeArena::WordSetsForNode(this);
+    return word_sets ? word_sets->Points(words_) : words_;
+  }
   uint32_t ChildCells() const { return child_cells_; }
   int NumChildren() const { return std::popcount(child_cells_); }
 
@@ -58,6 +68,33 @@ class SumNode {
   ) const;
 
   const SumNode* OrderlyForceCell(int cell, int letter, EvalNodeArena& arena) const;
+
+  /**
+   * Force a cell, and leave out words that this makes redundant. This gives a lower
+   * bound than OrderlyForceCell, but takes longer. The tree has to use word sets.
+   *
+   * A word only scores once. So if it has two paths, and one of them needs everything
+   * that the other does and more, then we can drop the longer one: any board that has
+   * it also has the shorter one. Two facts make these cheap to find while merging:
+   *
+   * - Only paths through the cell that was just forced can make another path redundant
+   *   that wasn't already. Those are one side of the merge.
+   * - A word's paths all use the same letters. So if one needs an extra cell, that cell
+   *   has to have a letter that's already been forced.
+   *
+   * This only looks for paths that need one extra cell, which is nearly all of them.
+   *
+   * split_order has the cells that come after this one. preset_cells has the cells that
+   * have already been forced.
+   */
+  const SumNode* DedupForceCell(
+      int cell,
+      int letter,
+      const vector<string>& cells,
+      const vector<int>& split_order,
+      const vector<pair<int, int>>& preset_cells,
+      EvalNodeArena& arena
+  ) const;
 
   vector<ChoiceNode*> GetChildren();
   map<int, ChoiceNode*> GetChildrenMap();

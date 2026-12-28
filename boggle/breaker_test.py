@@ -80,12 +80,7 @@ def test_breaker(is_python):
             "total_bytes": 21696,
             "n_bound": 3,
             "n_force": 1,
-            "n_dedup": 0,
-            "index_secs": 0.0,
-            "dedup_secs": 0.0,
-            "dedup_bound_before": 0,
-            "dedup_bound_after": 0,
-            "index_bytes": 0,
+            "max_word_sets": 0,
             "max_multi": 18,
             "bound_secs": [],
             "test_secs": 0.0,
@@ -95,7 +90,7 @@ def test_breaker(is_python):
 
 
 @pytest.mark.parametrize("is_python", [True, False])
-def test_breaker_dedup_index(is_python):
+def test_breaker_word_sets(is_python):
     trie, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python)
     board = "lnrsy chkmpt lnrsy aeiou lnrsy aeiou bdfgjvwxz lnrsy chkmpt"
     boggler = PyBoggler(trie, dims=(3, 3))
@@ -114,21 +109,24 @@ def test_breaker_dedup_index(is_python):
         return breaker.Break()
 
     base = run()
-    assert base.n_dedup == 0
+    assert base.max_word_sets == 0
     assert base.failures == snapshot(
         ["stseradlp", "stseraglp", "stseravlp", "stsareblp", "stsareblt"]
     )
 
+    # Dropping redundant paths while forcing gives tighter trees, but never misses a
+    # failure.
+    dedup = run(word_sets_min_paths=1)
+    assert dedup.failures == base.failures
+    assert dedup.boards_to_test < base.boards_to_test
+    assert dedup.bounds[1] == base.bounds[1]
+    assert dedup.bounds[2] < base.bounds[2]
     if not is_python:
-        # Dropping dominated paths while forcing gives tighter trees, but never misses
-        # a failure.
-        indexed = run(index_min_paths=1)
-        assert indexed.n_dedup > 0
-        assert indexed.index_bytes > 0
-        assert 0 < indexed.dedup_bound_after < indexed.dedup_bound_before
-        assert indexed.failures == base.failures
-        assert indexed.boards_to_test <= base.boards_to_test
-        assert run(index_min_paths=base.n_paths + 1).n_dedup == 0
+        assert dedup.max_word_sets > 0
+
+    not_enough_paths = run(word_sets_min_paths=base.n_paths + 1)
+    assert not_enough_paths.max_word_sets == 0
+    assert not_enough_paths.boards_to_test == base.boards_to_test
 
 
 @pytest.mark.parametrize("is_python", [True, False])

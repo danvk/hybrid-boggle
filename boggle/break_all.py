@@ -160,7 +160,7 @@ def get_breaker(args) -> BreakingBundle:
             best_score,
             switchover_score=switchover_score,
             log_breaker_progress=args.log_breaker_progress,
-            index_min_paths=0 if args.python else args.dedup_min_paths,
+            word_sets_min_paths=args.dedup_min_paths,
             split_order=args.split_order,
         )
     elif args.breaker == "ibuckets":
@@ -237,10 +237,11 @@ def main():
         "--dedup_min_paths",
         type=int,
         default=20_000_000,
-        help="For classes with at least this many word paths, build an index of word "
-        "paths that become dominated by another path for the same word once the first "
-        "two cells are forced, and drop them after forcing those cells. This tightens "
-        "the bounds of the forced trees, at the cost of building the index. Below about 20M paths, building the index costs more than it saves. 0 turns it off. Requires C++.",
+        help="For classes with at least this many word paths, keep track of which words "
+        "end at each node of the tree, rather than just their points. Then forcing a "
+        "cell can drop word paths that another path for the same word makes redundant. "
+        "This tightens bounds, but makes forcing slower, so it isn't worth it for "
+        "smaller classes. 0 turns it off.",
     )
     parser.add_argument(
         "--split_order",
