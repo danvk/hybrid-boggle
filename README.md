@@ -258,6 +258,7 @@ If you have a few hundred dollars of compute burning a hole in your pocket and y
 
 You can find lists of the highest-scoring boards found via exhaustive search, as well as the best found via hillclimbing, in the [`results`](/results) directory. The unconfirmed 4x4 boards are found quite consistently by the hillclimbing algorithm, which means it's quite likely they're global optima. The 5x5 boards are found [less consistently](/results/hillclimb-5x5.yawl.txt), which means that a deeper search might uncover new, higher-scoring boards.
 
+[powers-100]: /results/best-boards-4x4.enable2k-powers.txt
 [#154]: https://github.com/danvk/hybrid-boggle/pull/154
 [#159]: https://github.com/danvk/hybrid-boggle/pull/159
 [#202]: https://github.com/danvk/hybrid-boggle/pull/202
@@ -294,7 +295,9 @@ An exhaustive search has proven that `gesorntreaieslps` has the most words of an
 
 In regular Boggle, words with more than eight letters aren't worth any extra points. What if each extra letter doubled a word's score? Three letter words would be worth 1 point, four letter words 2 points, and so on up to 16,384 points for a 17-letter word. Pass `--scoring powers` to play this way.
 
-Hill climbing doesn't work well here, since changing one letter can remove the longest word and most of the points. The best known board for ENABLE2K is ❓ `rpqaselinifcoita` (44,726 points), which contains "prequalifications." It was found by checking every board with a 17-letter word.
+The best 4x4 board for ENABLE2K is ✅ `rpqaselinifcoita` (44,726 points), which contains "prequalifications." An exhaustive search proved this in about 220 CPU hours. It found 40,754 boards with 40,000 or more points, and every one of them contains that word. The [top 100][powers-100] are in the `results` directory.
+
+Hill climbing doesn't work well here, since changing one letter can remove the longest word and most of the points. The best board it found in 50 runs only scored 28,542.
 
 Breaking board classes with this scoring requires a special build that leaves more room for points. It only supports boards up to 4x4:
 
