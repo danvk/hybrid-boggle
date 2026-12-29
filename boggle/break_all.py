@@ -236,11 +236,13 @@ def main():
     parser.add_argument(
         "--dedup_min_paths",
         type=int,
-        default=20_000_000,
+        default=40_000_000,
         help="For classes with at least this many word paths, build an index of word "
         "paths that become dominated by another path for the same word once the first "
         "two cells are forced, and drop them after forcing those cells. This tightens "
-        "the bounds of the forced trees, at the cost of building the index. Below about 20M paths, building the index costs more than it saves. 0 turns it off. Requires C++.",
+        "the bounds of the forced trees, at the cost of building the index. On AWS "
+        "Graviton machines, this costs more than it saves for 4x4 classes with fewer than "
+        "about 40M paths. 0 turns it off. Requires C++.",
     )
     parser.add_argument(
         "--split_order",
