@@ -3,7 +3,7 @@ import math
 import random
 
 import pytest
-from cpp_boggle import Trie
+from cpp_boggle import WIDE_POINTS, Trie
 from inline_snapshot import external, outsource, snapshot
 
 from boggle.boggler import PyBoggler, set_scoring
@@ -684,3 +684,51 @@ def test_word_scoring_bound():
     assert bounds["points", True] == bounds["points", False]
     assert bounds["words", True] == bounds["words", False]
     assert bounds["words", True] < bounds["points", True]
+
+
+# Contains rpqaselinifcoita, which has "prequalifications", worth 16,384.
+POWERS_BOARD = "lnrst prst q aeiou lnrst e lnr aeiou nrst i frst cdt aeiou aeiou t aers"
+
+
+@pytest.fixture
+def power_scoring():
+    set_scoring("powers")
+    yield
+    set_scoring("points")
+
+
+@pytest.mark.skipif(not WIDE_POINTS, reason="needs -DWIDE_POINTS")
+def test_power_scoring_tree(power_scoring):
+    dims = (4, 4)
+    cells = POWERS_BOARD.split(" ")
+    py_trie, py_otb = get_trie_otb("wordlists/enable2k.txt", dims, is_python=True)
+    _, otb = get_trie_otb("wordlists/enable2k.txt", dims, is_python=False)
+    assert py_otb.parse_board(POWERS_BOARD)
+    assert otb.parse_board(POWERS_BOARD)
+    arena = otb.create_arena()
+    root = otb.build_tree(arena)
+    assert root.bound == py_otb.build_tree(py_otb.create_arena()).bound
+    assert root.bound > 2**16
+
+    boggler = PyBoggler(py_trie, dims)
+    split_cells = [cell for cell in SPLIT_ORDER[dims] if len(cells[cell]) > 1]
+    rng = random.Random("powers")
+    boards = ["rpqaselinifcoita"]
+    boards += ["".join(rng.choice(c) for c in cells) for _ in range(200)]
+    for board in boards:
+        node = root
+        for cell in split_cells:
+            letter = cells[cell].index(board[cell])
+            next_node = node.orderly_force_cell(cell, letter, arena)
+            assert next_node.bound <= node.bound
+            node = next_node
+        # The multi-Boggle score can count a word more than once.
+        assert node.bound == boggler.multiboggle_score(board)
+
+
+@pytest.mark.skipif(WIDE_POINTS, reason="works with -DWIDE_POINTS")
+def test_power_scoring_overflow(power_scoring):
+    _, otb = get_trie_otb("wordlists/enable2k.txt", (4, 4), is_python=False)
+    assert otb.parse_board(POWERS_BOARD)
+    with pytest.raises(RuntimeError, match="WIDE_POINTS"):
+        otb.build_tree(otb.create_arena())

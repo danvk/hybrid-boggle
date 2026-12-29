@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "arena.h"
+#include "constants.h"
 #include "node_ref.h"
 
 using namespace std;
@@ -28,9 +29,9 @@ class SumNode {
   SumNode() : points_(0), bound_(0), child_cells_(0) {}
   ~SumNode() {}
 
-  uint64_t points_ : 16;
-  uint64_t bound_ : 23;
-  uint64_t child_cells_ : 25;
+  uint64_t points_ : kPointsBits;
+  uint64_t bound_ : kBoundBits;
+  uint64_t child_cells_ : kCellBits;
   NodeRef<ChoiceNode> children_[];
 
   void PrintJSON(int cell, int letter) const;
@@ -46,7 +47,7 @@ class SumNode {
   int NodeCount() const;
   int WordCount() const;
   uint32_t Bound() const { return bound_; }
-  uint16_t Points() const { return points_; }
+  uint32_t Points() const { return points_; }
   uint32_t ChildCells() const { return child_cells_; }
   int NumChildren() const { return std::popcount(child_cells_); }
 

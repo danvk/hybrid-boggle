@@ -290,6 +290,19 @@ Wordlist | 4x4 | 5x5
 
 An exhaustive search has proven that `gesorntreaieslps` has the most words of any 4x4 board for ENABLE2K. It found [32 boards] with 1,120 or more words, exactly the same ones as hill climbing, which suggests that the other 4x4 boards are likely to be global optima as well. (These are based on 10 hillclimbing runs; the 5x5 boards may shift with a deeper search.) I've also [confirmed] that the 3x4 hill-climbing winner for ENABLE2K is the global optimum. `gesorntreaieslps` is also in the [top ten] for ENABLE2K for points. Full results are in the [`results`](/results) directory.
 
+### Powers of two Boggle
+
+In regular Boggle, words with more than eight letters aren't worth any extra points. What if each extra letter doubled a word's score? Three letter words would be worth 1 point, four letter words 2 points, and so on up to 16,384 points for a 17-letter word. Pass `--scoring powers` to play this way.
+
+Hill climbing doesn't work well here, since changing one letter can remove the longest word and most of the points. The best known board for ENABLE2K is ❓ `rpqaselinifcoita` (44,726 points), which contains "prequalifications." It was found by checking every board with a 17-letter word.
+
+Breaking board classes with this scoring requires a special build that leaves more room for points. It only supports boards up to 4x4:
+
+```sh
+./build.sh -DWIDE_POINTS
+poetry run python -m boggle.break_all 'aeijou bcdfgmpqvwxz hklnrsty, corner:abcdefghijklmnopqrstuvwxyz' 40000 --size 44 --scoring powers --switchover_score 125000
+```
+
 ### Highest-scoring boards containing a 16- or 17-letter word
 
 While there are 16 cells on a Boggle board, one of the dice has a "Qu" on it, so the longest word you can form has 17 letters. One might ask, what's the highest-scoring board that contains a 16- or 17-letter word?
