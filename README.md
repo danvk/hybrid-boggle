@@ -258,7 +258,6 @@ If you have a few hundred dollars of compute burning a hole in your pocket and y
 
 You can find lists of the highest-scoring boards found via exhaustive search, as well as the best found via hillclimbing, in the [`results`](/results) directory. The unconfirmed 4x4 boards are found quite consistently by the hillclimbing algorithm, which means it's quite likely they're global optima. The 5x5 boards are found [less consistently](/results/hillclimb-5x5.yawl.txt), which means that a deeper search might uncover new, higher-scoring boards.
 
-[powers-100]: /results/best-boards-4x4.enable2k-powers.txt
 [#154]: https://github.com/danvk/hybrid-boggle/pull/154
 [#159]: https://github.com/danvk/hybrid-boggle/pull/159
 [#202]: https://github.com/danvk/hybrid-boggle/pull/202
@@ -290,21 +289,6 @@ Wordlist | 4x4 | 5x5
 **SOWPODS**  | ❓ `sdestrnteiaespls` ([1514](https://www.danvk.org/boggle/?board=sdestrnteiaespls&wordlist=sowpods)) | ❓ `lmidnsaesogntrcdeiaerslps` ([3390](https://www.danvk.org/boggle/?board=lmidnsaesogntrcdeiaerslps&wordlist=sowpods))
 
 An exhaustive search has proven that `gesorntreaieslps` has the most words of any 4x4 board for ENABLE2K. It found [32 boards] with 1,120 or more words, exactly the same ones as hill climbing, which suggests that the other 4x4 boards are likely to be global optima as well. (These are based on 10 hillclimbing runs; the 5x5 boards may shift with a deeper search.) I've also [confirmed] that the 3x4 hill-climbing winner for ENABLE2K is the global optimum. `gesorntreaieslps` is also in the [top ten] for ENABLE2K for points. Full results are in the [`results`](/results) directory.
-
-### Powers of two Boggle
-
-In regular Boggle, words with more than eight letters aren't worth any extra points. What if each extra letter doubled a word's score? Three letter words would be worth 1 point, four letter words 2 points, and so on up to 16,384 points for a 17-letter word. Pass `--scoring powers` to play this way.
-
-The best 4x4 board for ENABLE2K is ✅ `rpqaselinifcoita` (44,726 points), which contains "prequalifications." An exhaustive search proved this in about 220 CPU hours. It found 40,754 boards with 40,000 or more points, and every one of them contains that word. The [top 100][powers-100] are in the `results` directory.
-
-Hill climbing doesn't work well here, since changing one letter can remove the longest word and most of the points. The best board it found in 50 runs only scored 28,542.
-
-Breaking board classes with this scoring requires a special build that leaves more room for points. It only supports boards up to 4x4:
-
-```sh
-./build.sh -DWIDE_POINTS
-poetry run python -m boggle.break_all 'aeijou bcdfgmpqvwxz hklnrsty, corner:abcdefghijklmnopqrstuvwxyz' 40000 --size 44 --scoring powers --switchover_score 125000
-```
 
 ### Highest-scoring boards containing a 16- or 17-letter word
 
