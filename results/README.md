@@ -8,5 +8,8 @@ The [hillclimber] has a few parameters (pool size, excluded letters). The releva
 
 The `most-words` directory contains the results of a search for boards with the most words, rather than the most points. This requires a patch to the `SCORES` array. See [`most-words` branch][mw]. `best-boards-44-enable2k.txt` lists every 4x4 board with 1,120 or more words, found via exhaustive search.
 
+`best-boards-4x4.enable2k-powers.txt` lists the top 100 boards when each extra letter doubles a word's score (`--scoring powers` in [#212]). The first one is the same board as `rpqaselinifcoita`, which is how the paper and main README show it.
+
+[#212]: https://github.com/danvk/hybrid-boggle/pull/212
 [mw]: https://github.com/danvk/hybrid-boggle/tree/most-words
 [hillclimber]: https://github.com/danvk/hybrid-boggle/blob/main/boggle/hillclimb.py
