@@ -211,7 +211,7 @@ The scripts in [scripts/batch](scripts/batch) run `break_all` as a Batch array j
     poetry run scripts/batch/submit.py --run my-run --shards 100 --queue my-queue \
         --image $(git rev-parse --short HEAD) --results s3://my-bucket/runs -- \
         'aeijou bcdfgmpqvwxz hklnrsty, corner:abcdefghijklmnopqrstuvwxyz' 3500 \
-        --size 44 --switchover_score 6000
+        --size 44 --switchover_score 8000
 
 Results go to `s3://my-bucket/runs/my-run/<shard>/`. Each shard uploads every ten minutes and when it finishes. A shard that loses its spot instance is retried and skips the classes it had already uploaded, and so does submitting the same command again.
 

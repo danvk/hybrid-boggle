@@ -1,5 +1,6 @@
 #include "eval_node.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <functional>
@@ -212,37 +213,35 @@ unsigned int ChoiceNode::ScoreWithForces(int cell, const vector<int>& forces) co
   return score;
 }
 
-// Push node's children onto the per-cell stacks. Reads only the node, not its children.
-inline void push_children(
-    const SumNode* node,
-    const ChoiceNode* stacks[MAX_CELLS][MAX_STACK_DEPTH],
-    int stack_sizes[MAX_CELLS]
-) {
-  uint32_t remaining_mask = node->ChildCells();
-  int i = 0;
-  while (remaining_mask) {
-    int cell = std::countr_zero(remaining_mask);
-    auto n = stack_sizes[cell]++;
-    assert(n < MAX_STACK_DEPTH);
-    stacks[cell][n] = node->children_[i++];
-    remaining_mask &= remaining_mask - 1;
-  }
-}
-
 vector<pair<int, string>> SumNode::OrderlyBound(
     int cutoff,
     const vector<string>& cells,
     const vector<int>& split_order,
     const vector<pair<int, int>>& preset_cells
 ) const {
+  const int num_to_split = split_order.size();
   const ChoiceNode* stacks[MAX_CELLS][MAX_STACK_DEPTH];
-  int stack_sizes[MAX_CELLS];
-  for (int i = 0; i < MAX_CELLS; i++) {
-    stack_sizes[i] = 0;
+  int stack_sizes[MAX_CELLS] = {};
+
+  // sums[level][offsets[cell] + letter] is the total bound of the ChoiceNodes on the
+  // cell's stack if they all use that letter. A cell can only have one letter, so its
+  // largest sum bounds what it can add. This is tighter than adding up the ChoiceNodes'
+  // bounds, since those can each use a different letter.
+  //
+  // The last cells to be split come first, so the cells that haven't been split yet are
+  // always a prefix: sums[level][0..ends[level]).
+  int sums[MAX_CELLS + 1][MAX_CELLS * 26];
+  int offsets[MAX_CELLS] = {};
+  int ends[MAX_CELLS + 1];
+  ends[num_to_split] = 0;
+  for (int i = num_to_split - 1; i >= 0; i--) {
+    offsets[split_order[i]] = ends[i + 1];
+    ends[i] = ends[i + 1] + cells[split_order[i]].size();
   }
+  memset(sums[0], 0, ends[0] * sizeof(int));
+
   vector<pair<int, int>> choices;
   vector<pair<int, string>> failures;
-  const int num_to_split = split_order.size();
 
   auto record_failure = [&](int bound) {
     string board(cells.size(), '.');
@@ -255,74 +254,81 @@ vector<pair<int, string>> SumNode::OrderlyBound(
     failures.push_back({bound, board});
   };
 
-  // `pending` is the sum of the bounds of every ChoiceNode on the stacks. Since a
-  // SumNode's bound is its points plus its children's bounds, it can be updated from
-  // the SumNode alone, without touching the ChoiceNodes until their cell is split.
-  // Callers only recurse when points + pending >= cutoff.
-  auto rec = [&](auto&& self, int points, int pending, int num_splits) -> void {
-    if (num_splits == num_to_split) {
-      record_failure(points + pending);
+  auto push_children = [&](const SumNode* node, int* level_sums) {
+    uint32_t remaining_mask = node->ChildCells();
+    int i = 0;
+    while (remaining_mask) {
+      int cell = std::countr_zero(remaining_mask);
+      const ChoiceNode* choice = node->children_[i++];
+      auto n = stack_sizes[cell]++;
+      assert(n < MAX_STACK_DEPTH);
+      stacks[cell][n] = choice;
+
+      int* cell_sums = level_sums + offsets[cell];
+      uint32_t letters = choice->child_letters_;
+      const auto* child = &choice->children_[0];
+      while (letters) {
+        const SumNode* c = *child++;
+        if (c) {
+          cell_sums[std::countr_zero(letters)] += c->bound_;
+        }
+        letters &= letters - 1;
+      }
+      remaining_mask &= remaining_mask - 1;
+    }
+  };
+
+  auto max_for_cell = [&](int level, int i) {
+    return *std::max_element(sums[level] + ends[i + 1], sums[level] + ends[i]);
+  };
+
+  // Callers only recurse when bound >= cutoff.
+  auto rec = [&](auto&& self, int points, int bound, int level) -> void {
+    if (level == num_to_split) {
+      record_failure(bound);
       return;
     }
 
-    const int cell = split_order[num_splits];
-    const ChoiceNode** stack = stacks[cell];
+    const int cell = split_order[level];
     const int stack_size = stack_sizes[cell];
-
-    // One pass over every child gives each letter's points and bound, so letters
-    // that can't reach the cutoff are skipped without pushing anything.
-    int letter_points[32] = {};
-    int letter_bounds[32] = {};
-    int cell_bound = 0;
-    for (int i = 0; i < stack_size; i++) {
-      const ChoiceNode* choice = stack[i];
-      cell_bound += choice->bound_;
-      uint32_t letters = choice->child_letters_;
-      const NodeRef<SumNode>* child = choice->children_;
-      while (letters) {
-        int letter = std::countr_zero(letters);
-        const SumNode* c = *child++;
-        letter_points[letter] += c->points_;
-        letter_bounds[letter] += c->bound_;
-        letters &= letters - 1;
-      }
-    }
-    const int other_pending = pending - cell_bound;
-    const int base_bound = points + other_pending;
+    const int num_open = ends[level + 1];
+    const int* letter_bounds = sums[level] + num_open;
+    const int base_bound = bound - max_for_cell(level, level);
 
     int base_stack_sizes[MAX_CELLS];
-    bool saved = false;
+    memcpy(base_stack_sizes, stack_sizes, sizeof(base_stack_sizes));
+    int* next_sums = sums[level + 1];
     const int num_letters = cells[cell].size();
     for (int letter = 0; letter < num_letters; ++letter) {
       if (base_bound + letter_bounds[letter] < cutoff) {
         continue;
       }
-      if (saved) {
-        memcpy(stack_sizes, base_stack_sizes, sizeof(base_stack_sizes));
-      } else {
-        memcpy(base_stack_sizes, stack_sizes, sizeof(base_stack_sizes));
-        saved = true;
-      }
-      choices.emplace_back(cell, letter);
+      memcpy(stack_sizes, base_stack_sizes, sizeof(base_stack_sizes));
+      memcpy(next_sums, sums[level], num_open * sizeof(int));
+      int next_points = points;
       for (int i = 0; i < stack_size; i++) {
-        auto child = stack[i]->GetChildForLetter(letter);
+        const SumNode* child = stacks[cell][i]->GetChildForLetter(letter);
         if (child) {
-          push_children(child, stacks, stack_sizes);
+          next_points += child->points_;
+          push_children(child, next_sums);
         }
       }
-      self(
-          self,
-          points + letter_points[letter],
-          other_pending + letter_bounds[letter] - letter_points[letter],
-          num_splits + 1
-      );
-      choices.pop_back();
+      int next_bound = next_points;
+      for (int i = level + 1; i < num_to_split; i++) {
+        next_bound += max_for_cell(level + 1, i);
+      }
+      if (next_bound >= cutoff) {
+        choices.emplace_back(cell, letter);
+        self(self, next_points, next_bound, level + 1);
+        choices.pop_back();
+      }
     }
   };
 
+  push_children(this, sums[0]);
+  // The root has at most one ChoiceNode per cell, so its bound is already consistent.
   if (bound_ >= cutoff) {
-    push_children(this, stacks, stack_sizes);
-    rec(rec, points_, bound_ - points_, 0);
+    rec(rec, points_, bound_, 0);
   }
   return failures;
 }
