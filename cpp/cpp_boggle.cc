@@ -37,10 +37,9 @@ void declare_tree_builder(py::module& m, const string& pyclass_name) {
           py::return_value_policy::reference,
           py::arg("arena"),
           py::arg("dedup") = false,
-          py::arg("index_min_paths") = 0
+          py::arg("word_sets_min_paths") = 0
       )
       .def("set_split_order", &TB::SetSplitOrder)
-      .def("take_dedup_index", &TB::TakeDedupIndex)
       .def("parse_board", &TB::ParseBoard)
       .def("as_string", &TB::as_string)
       .def("num_reps", &TB::NumReps)
@@ -138,24 +137,6 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def_readwrite("dedup_s", &TreeBuilderStats::dedup_s)
       .def_readwrite("n_dedup", &TreeBuilderStats::n_dedup);
 
-  py::class_<DedupIndex>(m, "DedupIndex")
-      .def("cell", &DedupIndex::Cell)
-      .def("num_paths", &DedupIndex::NumPaths)
-      .def("num_entries", &DedupIndex::NumEntries)
-      .def("bytes", &DedupIndex::Bytes)
-      .def("build_secs", &DedupIndex::BuildSecs)
-      .def("subtract_secs", &DedupIndex::SubtractSecs)
-      .def("num_subtracted", &DedupIndex::NumSubtracted)
-      .def(
-          "subtract",
-          &DedupIndex::Subtract,
-          py::return_value_policy::reference,
-          py::arg("tree"),
-          py::arg("letter0"),
-          py::arg("letter1"),
-          py::arg("arena")
-      );
-
   py::class_<SumNode>(m, "SumNode")
       .def_property_readonly("bound", &SumNode::Bound)
       .def_property_readonly("points", &SumNode::Points)
@@ -167,7 +148,18 @@ PYBIND11_MODULE(cpp_boggle, m) {
           &SumNode::OrderlyForceCell,
           py::return_value_policy::reference,
           py::arg("cell"),
-          py::arg("num_lets"),
+          py::arg("letter"),
+          py::arg("arena")
+      )
+      .def(
+          "dedup_force_cell",
+          &SumNode::DedupForceCell,
+          py::return_value_policy::reference,
+          py::arg("cell"),
+          py::arg("letter"),
+          py::arg("cells"),
+          py::arg("split_order"),
+          py::arg("preset_cells"),
           py::arg("arena")
       )
       .def_property_readonly(
@@ -190,6 +182,7 @@ PYBIND11_MODULE(cpp_boggle, m) {
       );
 
   m.def("create_eval_node_arena", &create_eval_node_arena);
+  py::class_<EvalNodeArena::Level>(m, "EvalNodeArenaLevel");
   py::class_<EvalNodeArena>(m, "EvalNodeArena")
       .def(py::init())
       .def(
@@ -199,6 +192,8 @@ PYBIND11_MODULE(cpp_boggle, m) {
       )
       .def("save_level", &EvalNodeArena::SaveLevel)
       .def("reset_level", &EvalNodeArena::ResetLevel)
+      .def("has_word_sets", &EvalNodeArena::HasWordSets)
+      .def("max_word_sets", &EvalNodeArena::MaxWordSets)
       .def("num_nodes", &EvalNodeArena::NumNodes)
       .def("bytes_allocated", &EvalNodeArena::BytesAllocated);
 

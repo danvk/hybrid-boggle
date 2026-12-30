@@ -9,7 +9,7 @@ See https://www.danvk.org/2025/02/21/orderly-boggle.html#orderly-trees
 
 import argparse
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Sequence
 
 from boggle.arena import PyArena, create_eval_node_arena_py
@@ -31,6 +31,8 @@ class WordPath:
     path: list[tuple[int, int]]
     word_id: int
     points: int
+    words: frozenset[tuple[int, int]] | None = field(default=None, compare=False)
+    """See SumNode.words"""
 
 
 @dataclass
@@ -64,7 +66,7 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         self.split_order = split_order
         self.cell_to_order = {cell: i for i, cell in enumerate(split_order)}
 
-    def build_tree(self, arena: PyArena = None):
+    def build_tree(self, arena: PyArena = None, word_sets_min_paths: int = 0):
         """Build a tree for the current board class; see the C++ BuildTree."""
         stats = TreeBuilderStats(collect_s=0, sort_s=0, build_s=0, n_paths=0, n_uniq=0)
         self.used_ = 0
@@ -87,7 +89,10 @@ class OrderlyTreeBuilder(BoardClassBoggler):
         stats.sort_s = end2 - end1
         # print_word_list(self.trie_, self.words_)
         if not self.raw_multiboggle:
-            unique_words = unique_word_list(self.words_)
+            use_word_sets = 0 < word_sets_min_paths <= stats.n_paths
+            if use_word_sets:
+                arena.use_word_sets()
+            unique_words = unique_word_list(self.words_, use_word_sets)
         else:
             unique_words = self.words_
         end3 = time.time()
@@ -170,17 +175,21 @@ def decode(
     return out
 
 
-def unique_word_list(xs: Sequence[WordPath]):
+def unique_word_list(xs: Sequence[WordPath], use_word_sets=False):
     out: list[WordPath] = []
     last_path = None
     last_word_id = None
     for x in xs:
+        words = frozenset([(x.word_id, x.points)]) if use_word_sets else None
         if x.path != last_path:
+            x.words = words
             out.append(x)
             last_path = x.path
             last_word_id = x.word_id
         elif x.word_id != last_word_id:
             out[-1].points += x.points
+            if use_word_sets:
+                out[-1].words |= words
             last_word_id = x.word_id
     return out
 
@@ -198,8 +207,10 @@ def range_to_sum_node(words: Sequence[WordPath], depth: int, arena: PyArena) -> 
     # If there are points on _this_ node, they'll be on a unique first node.
     n = words[0]
     points = 0
+    node_words = None if n.words is None else frozenset()
     if len(n.path) == depth:
         points = n.points
+        node_words = n.words
         words = words[1:]
 
     # Find intervals for each distinct cell
@@ -223,6 +234,7 @@ def range_to_sum_node(words: Sequence[WordPath], depth: int, arena: PyArena) -> 
     ]
     node = SumNode()
     node.points = points
+    node.words = node_words
     node.children = {cell: child for cell, child in zip(child_cells, children)}
     node.bound = node.points + sum(child.bound for child in node.children.values())
     return node

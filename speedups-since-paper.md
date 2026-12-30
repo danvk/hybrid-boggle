@@ -42,7 +42,7 @@ It's also the only change that makes the bound itself tighter. The others save w
 Two things are still unknown:
 
 - **How it scales to larger boards.** The gain grows across 4x4 classes, but it hasn't been measured on 4x5 or 5x5.
-- **Whether it levels off.** Today's code only deduplicates after forcing the first two cells, which is a smaller share of a larger board. Larger boards may need it at deeper levels too.
+- **Whether it levels off.** The version measured here only deduplicates after forcing the first two cells, which is a smaller share of a larger board. [#208] replaces it with one that drops paths after each of the first four forces, and combines duplicates at every level.
 
 For total 4x4 time, though, the fixed-factor wins did most of the work. Without deduplication, today's code would take only 1.20x as long, because easy and medium classes make up most of the run.
 
@@ -55,6 +55,8 @@ For total 4x4 time, though, the fixed-factor wins did most of the work. Without 
 A word only scores once, but a board class can contain many paths for it. Suppose FEE can be spelled two ways, and forcing a cell to F makes one path need only a subset of the letters that the other still needs. Whenever the second path is there, so is the first, so the second can never add points. Dropping it tightens the bound.
 
 [#189] found these paths by searching the full word list again for each hard subtree. [#195] builds an index once per class that lists which paths each pair of forced letters makes redundant, then subtracts them from the tree. Building the index only pays off on harder classes, so it's used for those with 20 million or more paths.
+
+**Update:** [#208] replaced the index with a cheaper method that also works after later forces, not just the first two. It's about 1.07x faster over a full run (90% CI 1.04–1.11), and 4–6x faster on the slowest classes. The numbers on this page are from before that.
 
 The tighter bound also leaves fewer boards to score one by one. On the slowest class, that number fell from 468 million to 51 million.
 
@@ -148,3 +150,4 @@ The paper's cost assumed $0.05 per CPU hour. The others are estimated from spot 
 [#202]: https://github.com/danvk/hybrid-boggle/pull/202
 [#203]: https://github.com/danvk/hybrid-boggle/pull/203
 [#206]: https://github.com/danvk/hybrid-boggle/pull/206
+[#208]: https://github.com/danvk/hybrid-boggle/issues/208

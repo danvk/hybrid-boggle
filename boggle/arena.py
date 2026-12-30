@@ -7,12 +7,22 @@ class PyArena:
 
     def __init__(self):
         self.count = 0
+        self.word_sets = False
 
     def num_nodes(self):
         return self.count
 
     def bytes_allocated(self):
         return self.count * 32
+
+    def use_word_sets(self):
+        self.word_sets = True
+
+    def has_word_sets(self):
+        return self.word_sets
+
+    def max_word_sets(self):
+        return 0  # Python nodes hold their sets directly, so nothing counts them.
 
     def new_sum_node_with_capacity(self, n: int):
         from boggle.eval_node import SumNode

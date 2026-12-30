@@ -32,6 +32,10 @@ class SumNode:
     points: int
     """Points provided by _this_ node, not children."""
 
+    words: frozenset[tuple[int, int]] | None
+    """The words that provide those points, as (word ID, points), if the tree uses word
+    sets. Merging nodes then counts each word once. None if nodes only have points."""
+
     bound: int
     """Upper bound on the number of points available in this subtree."""
 
@@ -41,7 +45,12 @@ class SumNode:
     def __init__(self):
         self.children = {}
         self.points = 0
+        self.words = None
         self.bound = 0
+
+    def set_words(self, words: frozenset[tuple[int, int]]):
+        self.words = words
+        self.points = sum(points for _, points in words)
 
     def orderly_force_cell(
         self, cell: int, letter: int, arena: PyArena
@@ -60,20 +69,47 @@ class SumNode:
 
         child = top_choice.get_child_for_letter(letter)
         if child:
-            return merge_orderly_tree_children(
-                child, non_cell_children, non_cell_points, arena
-            )
+            return merge_orderly_tree_children(child, self, non_cell_children, arena)
 
         # This letter has no words through this cell, but other cells can still score.
         other_bound = sum(c.bound for c in non_cell_children.values())
         if other_bound > 0 or non_cell_points > 0:
             point_node = SumNode()
             point_node.points = non_cell_points
+            point_node.words = self.words
             point_node.bound = point_node.points + other_bound
             point_node.children = non_cell_children
             arena.add_node(point_node)
             return point_node
         return None
+
+    def dedup_force_cell(
+        self,
+        cell: int,
+        letter: int,
+        cells: Sequence[str],
+        split_order: Sequence[int],
+        preset_cells: Sequence[tuple[int, int]],
+        arena: PyArena,
+    ) -> "SumNode | None":
+        """Force a cell, and leave out words that this makes redundant.
+
+        See the comment in C++. split_order has the cells that come after this one.
+        """
+        if self.words is None:
+            raise ValueError("dedup_force_cell needs a tree with word sets")
+        top_choice = self.children.get(cell)
+        forced = top_choice and top_choice.get_child_for_letter(letter)
+        if not forced:
+            return self.orderly_force_cell(cell, letter, arena)
+
+        chars = {cells[c][i] for c, i in [*preset_cells, (cell, letter)]}
+        forced_letters = {
+            c: {i for i, char in enumerate(cells[c]) if char in chars}
+            for c in split_order
+        }
+        other_children = {k: v for k, v in self.children.items() if k != cell}
+        return dedup_merge(forced, self, other_children, forced_letters, arena)
 
     def orderly_bound(
         self,
@@ -287,6 +323,7 @@ class ChoiceNode:
             letter = countr_zero(remaining_bits)
             child = self.get_child_for_letter(letter)
             yield (letter, child)
+            remaining_bits &= remaining_bits - 1
 
     def set_bounds_for_testing(self):
         for c in self.children:
@@ -443,18 +480,20 @@ def split_orderly_tree(tree: SumNode, arena: PyArena):
     arena.add_node(n)
     n.children = dict(children[1:])
     n.points = tree.points
+    n.words = tree.words
     n.bound = n.points + sum(child.bound for child in n.children.values() if child)
     return top_choice, n
 
 
 def merge_orderly_tree(a: SumNode, b: SumNode, arena: PyArena) -> SumNode:
     """Merge two orderly(N) trees."""
-    return merge_orderly_tree_children(a, b.children, b.points, arena)
+    return merge_orderly_tree_children(a, b, b.children, arena)
 
 
 def merge_orderly_tree_children(
-    a: SumNode, bc: dict[int, ChoiceNode], b_points: int, arena: PyArena
+    a: SumNode, b: SumNode, bc: dict[int, ChoiceNode], arena: PyArena
 ) -> SumNode:
+    """Merge two nodes, using bc instead of all of b's children."""
     in_a = a
     ac = a.children
 
@@ -473,7 +512,10 @@ def merge_orderly_tree_children(
 
     n = SumNode()
     n.children = out
-    n.points = in_a.points + b_points
+    if in_a.words is not None:
+        n.set_words(in_a.words | b.words)
+    else:
+        n.points = in_a.points + b.points
     n.bound = n.points + sum(child.bound for child in n.children.values())
     arena.add_node(n)
     return n
@@ -515,3 +557,79 @@ def merge_orderly_choice_children(
     n.children = out
     arena.add_node(n)
     return n
+
+
+def new_sum_node_with_words(
+    words: frozenset[tuple[int, int]], children: dict[int, ChoiceNode], arena: PyArena
+) -> SumNode | None:
+    if not words and not children:
+        return None
+    n = SumNode()
+    n.set_words(words)
+    n.children = dict(sorted(children.items()))
+    n.bound = n.points + sum(child.bound for child in children.values())
+    arena.add_node(n)
+    return n
+
+
+def new_choice_node(children: dict[int, SumNode], arena: PyArena) -> ChoiceNode | None:
+    if not children:
+        return None
+    n = ChoiceNode()
+    n.child_letters = sum(1 << letter for letter in children)
+    n.children = [child for _, child in sorted(children.items())]
+    n.bound = max(child.bound for child in n.children)
+    arena.add_node(n)
+    return n
+
+
+def dedup_merge(
+    forced: SumNode,
+    other: SumNode,
+    other_children: dict[int, ChoiceNode],
+    forced_letters: dict[int, set[int]],
+    arena: PyArena,
+) -> SumNode:
+    """Merge `forced`, the paths through the cell that was just forced, with `other`.
+
+    A path in `other` is redundant if it's a path in `forced` for the same word plus an
+    extra cell. That cell must have a letter that's been forced; see forced_letters.
+    """
+    children = dict(forced.children)
+    for cell, b_choice in other_children.items():
+        a_choice = forced.children.get(cell)
+        merged = dict(a_choice.get_labeled_children()) if a_choice else {}
+        for letter, b in b_choice.get_labeled_children():
+            if letter in forced_letters[cell]:
+                b = drop_words(b, forced, arena)
+            a = merged.get(letter)
+            if a and b:
+                merged[letter] = dedup_merge(a, b, b.children, forced_letters, arena)
+            elif b:
+                merged[letter] = b
+        choice = new_choice_node(merged, arena)
+        if choice:
+            children[cell] = choice
+    return new_sum_node_with_words(forced.words | other.words, children, arena)
+
+
+def drop_words(tree: SumNode, redundant: SumNode, arena: PyArena) -> SumNode | None:
+    """Drop the words from `tree` that are at the same place in `redundant`.
+
+    Returns None if there's nothing left.
+    """
+    children = {}
+    for cell, choice in tree.children.items():
+        redundant_choice = redundant.children.get(cell)
+        if redundant_choice:
+            kept = {}
+            for letter, child in choice.get_labeled_children():
+                redundant_child = redundant_choice.get_child_for_letter(letter)
+                if redundant_child:
+                    child = drop_words(child, redundant_child, arena)
+                if child:
+                    kept[letter] = child
+            choice = new_choice_node(kept, arena)
+        if choice:
+            children[cell] = choice
+    return new_sum_node_with_words(tree.words - redundant.words, children, arena)

@@ -342,6 +342,19 @@ def random_class(rng: random.Random, num_cells: int, c0: int, c1: int) -> list[s
     return cells
 
 
+def force(tree, depth, choices, cells, split_order, arena):
+    """Force the cell at a depth, given a letter for each cell."""
+    cell = split_order[depth]
+    return tree.dedup_force_cell(
+        cell,
+        choices[cell],
+        cells,
+        split_order[depth + 1 :],
+        [(c, choices[c]) for c in split_order[:depth]],
+        arena,
+    )
+
+
 @pytest.mark.parametrize("shuffle_order", [False, True])
 @pytest.mark.parametrize("scoring", ["points", "words"])
 @pytest.mark.parametrize(
@@ -349,68 +362,115 @@ def random_class(rng: random.Random, num_cells: int, c0: int, c1: int) -> list[s
     [
         ((3, 3), "testdata/boggle-words-9.txt", 40),
         ((3, 4), "wordlists/enable2k.txt", 15),
-        ((4, 4), "wordlists/enable2k.txt", 4),
+        ((4, 4), "wordlists/enable2k.txt", 6),
+        ((4, 5), "testdata/boggle-words-9.txt", 2),
+        ((5, 5), "testdata/boggle-words-9.txt", 1),
     ],
 )
-def test_dedup_index(scoring, dims, dict_file, num_classes, shuffle_order):
-    """Forcing the first two cells and subtracting gives exactly the tree that you'd
-    build with those cells fixed and dedup=True."""
+def test_dedup_force_to_board(scoring, dims, dict_file, num_classes, shuffle_order):
+    """No bound is ever less than the score of a board that's still possible. Once every
+    cell is forced, the bound is exactly the score."""
     set_scoring(scoring)
     try:
         trie, otb = get_trie_otb(dict_file, dims, is_python=False)
-        ref_trie, ref_otb = get_trie_otb(dict_file, dims, is_python=False)
+        boggler = cpp_boggler(trie, dims)
+        num_cells = dims[0] * dims[1]
         split_order = [*SPLIT_ORDER[dims]]
         rng = random.Random(f"{dims}{scoring}")
-        n_changed = 0
+        num_tighter = 0
         for _ in range(num_classes):
             if shuffle_order:
                 rng.shuffle(split_order)
                 otb.set_split_order(split_order)
-                ref_otb.set_split_order(split_order)
-            c0, c1 = split_order[:2]
-            cells = random_class(rng, dims[0] * dims[1], c0, c1)
+            cells = random_class(rng, num_cells, *split_order[:2])
             assert otb.parse_board(" ".join(cells))
             arena = otb.create_arena()
-            root = otb.build_tree(arena, index_min_paths=1)
-            index = otb.take_dedup_index()
-            assert otb.take_dedup_index() is None
-            assert (index.cell(0), index.cell(1)) == (c0, c1)
-            with pytest.raises(ValueError):
-                index.subtract(root, 0, -1, arena)
+            root = otb.build_tree(arena, word_sets_min_paths=1)
+            assert arena.has_word_sets()
 
-            for letter0 in range(len(cells[c0])):
-                forced = root.orderly_force_cell(c0, letter0, arena)
-                for letter1 in range(len(cells[c1])):
-                    fixed = [*cells]
-                    fixed[c0] = cells[c0][letter0]
-                    fixed[c1] = cells[c1][letter1]
-                    assert ref_otb.parse_board(" ".join(fixed))
-                    ref_arena = ref_otb.create_arena()
-                    ref = ref_otb.build_tree(ref_arena, dedup=True)
-                    if forced is None:
-                        assert ref.bound == 0
-                        continue
-                    forced2 = forced.orderly_force_cell(c1, letter1, arena)
-                    if forced2 is None:
-                        assert ref.bound == 0
-                        continue
-                    tree = index.subtract(forced2, letter0, letter1, arena)
-                    assert tree_shape(tree) == tree_shape(ref), (
-                        cells,
-                        letter0,
-                        letter1,
-                    )
-                    n_changed += tree.bound < forced2.bound
-        assert n_changed > 0
+            # Go down the tree and back up, as when breaking a class. The numbers for
+            # word sets get reused after each reset_level.
+            choices = [0] * num_cells
+            trees = [root]
+            levels = []
+            for _ in range(200):
+                for cell in split_order[len(trees) - 1 :]:
+                    choices[cell] = rng.randrange(len(cells[cell]))
+                score = boggler.score("".join(c[i] for c, i in zip(cells, choices)))
+                while len(trees) <= num_cells:
+                    levels.append(arena.save_level())
+                    depth = len(trees) - 1
+                    tree = trees[-1]
+                    if tree and tree.children:
+                        cell = split_order[depth]
+                        plain = tree.orderly_force_cell(cell, choices[cell], arena)
+                        tree = force(tree, depth, choices, cells, split_order, arena)
+                        bound = tree.bound if tree else 0
+                        assert bound <= (plain.bound if plain else 0)
+                        num_tighter += bool(plain) and bound < plain.bound
+                    trees.append(tree)
+                    assert (tree.bound if tree else 0) >= score
+                assert (tree.bound if tree else 0) == score, cells
+
+                depth = rng.randrange(num_cells)
+                arena.reset_level(levels[depth])
+                del levels[depth:]
+                del trees[depth + 1 :]
+        assert num_tighter > 0
     finally:
         set_scoring("points")
 
 
-def test_dedup_index_single_letter_cell():
-    trie, otb = get_trie_otb("testdata/boggle-words-9.txt", (3, 3), is_python=False)
-    assert otb.parse_board("lnrsy chkmpt lnrsy aeiou aeiou aeiou bdfgjvwxz lnrsy e")
-    otb.build_tree(otb.create_arena(), index_min_paths=1)
-    assert otb.take_dedup_index() is None
+def test_dedup_force_matches_python():
+    dims = (3, 3)
+    dict_file = "testdata/boggle-words-9.txt"
+    split_order = SPLIT_ORDER[dims]
+    # The C++ builder does not keep its trie alive.
+    _py_trie, py_otb = get_trie_otb(dict_file, dims, is_python=True)
+    _trie, otb = get_trie_otb(dict_file, dims, is_python=False)
+    rng = random.Random(0)
+    for _ in range(20):
+        cells = random_class(rng, 9, *split_order[:2])
+        choices = [rng.randrange(len(cell)) for cell in cells]
+        trees = []
+        for builder in (py_otb, otb):
+            assert builder.parse_board(" ".join(cells))
+            arena = builder.create_arena()
+            tree = builder.build_tree(arena, word_sets_min_paths=1)
+            shapes = [tree_shape(tree)]
+            for depth in range(9):
+                if tree and tree.children:
+                    tree = force(tree, depth, choices, cells, split_order, arena)
+                if isinstance(tree, SumNode):
+                    tree.assert_invariants(builder)
+                shapes.append(tree_shape(tree))
+            trees.append(shapes)
+        assert trees[0] == trees[1]
+
+
+@pytest.mark.parametrize("is_python", [True, False])
+def test_word_sets_build(is_python):
+    """Trees with word sets and with points are the same until you force a cell, and can
+    exist at the same time."""
+    dims = (3, 3)
+    _trie, otb = get_trie_otb("testdata/boggle-words-9.txt", dims, is_python)
+    assert otb.parse_board("lnrsy chkmpt . aeiou aeiou aeiou . lnrsy e")
+    set_arena = otb.create_arena()
+    set_tree = otb.build_tree(set_arena, word_sets_min_paths=1)
+    arena = otb.create_arena()
+    tree = otb.build_tree(arena)
+    assert set_arena.has_word_sets()
+    assert not arena.has_word_sets()
+    assert tree_shape(tree) == tree_shape(set_tree)
+
+    num_paths = otb.get_stats().n_paths
+    for min_paths, expected in [(num_paths, True), (num_paths + 1, False)]:
+        arena = otb.create_arena()
+        otb.build_tree(arena, word_sets_min_paths=min_paths)
+        assert arena.has_word_sets() == expected
+
+    with pytest.raises(ValueError):
+        tree.dedup_force_cell(4, 0, ["ab"] * 9, [], [], arena)
 
 
 @pytest.mark.parametrize("make_trie, get_tree_builder", OTB_PARAMS)
