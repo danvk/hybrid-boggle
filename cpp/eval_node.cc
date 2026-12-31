@@ -213,6 +213,9 @@ unsigned int ChoiceNode::ScoreWithForces(int cell, const vector<int>& forces) co
   return score;
 }
 
+// How many nodes OrderlyBound pushes between checks of the bound.
+const int kPushBlock = 4;
+
 vector<pair<int, string>> SumNode::OrderlyBound(
     int cutoff,
     const vector<string>& cells,
@@ -306,17 +309,39 @@ vector<pair<int, string>> SumNode::OrderlyBound(
       memcpy(stack_sizes, base_stack_sizes, sizeof(base_stack_sizes));
       memcpy(next_sums, sums[level], num_open * sizeof(int));
       int next_points = points;
+
+      // Most letters turn out to be below the cutoff once their nodes are pushed. To
+      // find out sooner, push the nodes with large bounds first and check after each
+      // block.
+      const SumNode* nodes[MAX_STACK_DEPTH];
+      int num_large = 0;
+      int small_start = MAX_STACK_DEPTH;
+      const int large_bound = 2 * letter_bounds[letter] / std::max(stack_size, 1);
       for (int i = 0; i < stack_size; i++) {
         const SumNode* child = stacks[cell][i]->GetChildForLetter(letter);
         if (child) {
-          next_points += child->points_;
-          push_children(child, next_sums);
+          nodes[child->bound_ >= large_bound ? num_large++ : --small_start] = child;
         }
       }
-      int next_bound = next_points;
-      for (int i = level + 1; i < num_to_split; i++) {
-        next_bound += max_for_cell(level + 1, i);
-      }
+      const int num_nodes = num_large + MAX_STACK_DEPTH - small_start;
+      std::copy(nodes + small_start, nodes + MAX_STACK_DEPTH, nodes + num_large);
+
+      int unpushed_bound = letter_bounds[letter];
+      int next_bound = 0;
+      int num_pushed = 0;
+      do {
+        const int block_end = std::min(num_pushed + kPushBlock, num_nodes);
+        for (; num_pushed < block_end; num_pushed++) {
+          const SumNode* node = nodes[num_pushed];
+          next_points += node->points_;
+          unpushed_bound -= node->bound_;
+          push_children(node, next_sums);
+        }
+        next_bound = next_points + unpushed_bound;
+        for (int i = level + 1; i < num_to_split; i++) {
+          next_bound += max_for_cell(level + 1, i);
+        }
+      } while (next_bound >= cutoff && num_pushed < num_nodes);
       if (next_bound >= cutoff) {
         choices.emplace_back(cell, letter);
         self(self, next_points, next_bound, level + 1);
