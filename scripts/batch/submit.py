@@ -6,7 +6,7 @@ Arguments after -- go to boggle.break_all, for example:
     scripts/batch/submit.py --run test-1 --shards 29 --image $(git rev-parse --short HEAD) \\
         --results s3://my-bucket/runs --queue my-queue -- \\
         'aeijou bcdfgmpqvwxz hklnrsty, corner:abcdefghijklmnopqrstuvwxyz' 3500 \\
-        --size 44 --switchover_score 6000 --board_ids 27818,162398
+        --size 44 --switchover_score 8000 --board_ids 27818,162398
 
 Results go to RESULTS/RUN/SHARD/*.ndjson. Submitting the same command again only breaks the
 classes that are missing from there.

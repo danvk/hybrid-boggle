@@ -247,6 +247,28 @@ def test_orderly_bound33(make_trie, get_tree_builder):
 
 
 @pytest.mark.parametrize("make_trie, get_tree_builder", OTB_PARAMS)
+def test_orderly_bound_matches_brute_force(make_trie, get_tree_builder):
+    trie = make_trie("testdata/boggle-words-9.txt")
+    cells = "st ae rl ae lnr aei st er sd".split(" ")
+    otb = get_tree_builder(trie, dims=(3, 3))
+    otb.parse_board(" ".join(cells))
+    arena = otb.create_arena()
+    t = otb.build_tree(arena)
+
+    scores = [
+        (
+            t.score_with_forces(list(forces)),
+            "".join(cell[letter] for cell, letter in zip(cells, forces)),
+        )
+        for forces in itertools.product(*(range(len(cell)) for cell in cells))
+    ]
+    cutoff = sorted(scores)[-20][0]
+    assert t.bound > max(scores)[0]
+    failures = t.orderly_bound(cutoff, cells, SPLIT_ORDER[(3, 3)], [])
+    assert sorted(failures) == sorted(s for s in scores if s[0] >= cutoff)
+
+
+@pytest.mark.parametrize("make_trie, get_tree_builder", OTB_PARAMS)
 @pytest.mark.parametrize(
     "board, check_scores",
     [

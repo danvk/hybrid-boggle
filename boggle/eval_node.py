@@ -89,19 +89,18 @@ class SumNode:
         num_letters = [len(cell) for cell in cells]
         stacks: list[list[ChoiceNode]] = [[] for _ in num_letters]
         choices = []  # for tracking unbreakable boards
-        failures: list[str] = []
-        # max_lens: list[int] = [0] * len(stacks)
-        n_preset = len(preset_cells)
-        elim_at_level = [0] * (1 + len(cells) - n_preset)
-        visit_at_level = [0] * (1 + len(cells) - n_preset)
-
+        failures: list[tuple[int, str]] = []
         num_visits = Counter[Self]()
 
-        def advance(node: Self, sums: list[int]):
+        def advance(node: Self, sums: list[list[int]]):
+            """Push node's children. sums[cell][letter] is the total bound of the
+            ChoiceNodes on the cell's stack if they all use that letter."""
             num_visits[node] += 1
-            for cell, child in node.children.items():
-                stacks[cell].append(child)
-                sums[cell] += child.bound
+            for cell, choice in node.children.items():
+                stacks[cell].append(choice)
+                for letter, child in choice.get_labeled_children():
+                    if child:
+                        sums[cell][letter] += child.bound
             return node.points
 
         def record_failure(bound: int):
@@ -110,16 +109,14 @@ class SumNode:
                 bd[cell] = cells[cell][letter]
             for cell, letter in choices:
                 bd[cell] = cells[cell][letter]
-            board = "".join(bd)
-            nonlocal failures
-            failures.append((bound, board))
+            failures.append((bound, "".join(bd)))
 
-        def rec(base_points: int, num_splits: int, stack_sums: list[int]):
+        def rec(base_points: int, num_splits: int, sums: list[list[int]]):
+            # A cell can only have one letter, so its largest sum bounds what it can add.
             bound = base_points + sum(
-                stack_sums[cell] for cell in split_order[num_splits:]
+                max(sums[cell]) for cell in split_order[num_splits:]
             )
             if bound < cutoff:
-                elim_at_level[num_splits] += 1
                 return  # done!
             if num_splits == len(split_order):
                 record_failure(bound)
@@ -127,32 +124,29 @@ class SumNode:
 
             # need to advance; try each possibility in turn.
             next_to_split = split_order[num_splits]
+            other_bound = bound - max(sums[next_to_split])
             stack_top = [len(stack) for stack in stacks]
-            base_sums = [*stack_sums]
             for letter in range(0, num_letters[next_to_split]):
-                if letter > 0:
-                    for i, v in enumerate(base_sums):
-                        stack_sums[i] = v
-                    for i, length in enumerate(stack_top):
-                        stacks[i] = stacks[i][:length]
+                if other_bound + sums[next_to_split][letter] < cutoff:
+                    continue
                 choices.append((next_to_split, letter))
                 points = base_points
+                next_sums = [[*cell_sums] for cell_sums in sums]
                 for node in stacks[next_to_split]:
                     letter_node = node.get_child_for_letter(letter)
                     if letter_node:
-                        visit_at_level[1 + num_splits] += 1
-                        points += advance(letter_node, stack_sums)
+                        points += advance(letter_node, next_sums)
 
-                rec(points, num_splits + 1, stack_sums)
+                rec(points, num_splits + 1, next_sums)
                 # reset the stacks
+                for i, length in enumerate(stack_top):
+                    stacks[i] = stacks[i][:length]
                 choices.pop()
 
-        sums = [0] * len(num_letters)
-        visit_at_level[0] += 1
+        sums = [[0] * n for n in num_letters]
         base_points = advance(self, sums)
         rec(base_points, 0, sums)
         self.num_visits = num_visits  # for visualizing backtracking behavior
-        # return failures, visit_at_level, elim_at_level
         return failures
 
     # --- Methods below here are only for testing / debugging and may not have C++ equivalents. ---
@@ -287,6 +281,7 @@ class ChoiceNode:
             letter = countr_zero(remaining_bits)
             child = self.get_child_for_letter(letter)
             yield (letter, child)
+            remaining_bits &= remaining_bits - 1
 
     def set_bounds_for_testing(self):
         for c in self.children:
