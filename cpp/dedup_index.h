@@ -101,8 +101,8 @@ class DedupIndex {
     array<uint8_t, 2 * MAX_CELLS> path;
     uint32_t points;
   };
-  SumNode* SubtractSum(
-      const SumNode* t, const Drop* begin, const Drop* end, int depth, EvalNodeArena& a
+  SumValue SubtractSum(
+      SumValue t, const Drop* begin, const Drop* end, int depth, EvalNodeArena& a
   );
   ChoiceNode* SubtractChoice(
       const ChoiceNode* c,
@@ -205,22 +205,22 @@ inline const SumNode* DedupIndex::Subtract(
   });
   num_subtracted_ += paths.size();
 
-  const SumNode* result =
-      SubtractSum(tree, paths.data(), paths.data() + paths.size(), 0, arena);
+  const SumValue value =
+      SubtractSum(tree->Value(), paths.data(), paths.data() + paths.size(), 0, arena);
+  const SumNode* result = value.kids ? arena.NewRoot(value) : nullptr;
   subtract_s_ +=
       chrono::duration<double>(chrono::high_resolution_clock::now() - start).count();
   return result;
 }
 
-inline SumNode* DedupIndex::SubtractSum(
-    const SumNode* t,
-    const Drop* begin,
-    const Drop* end,
-    int depth,
-    EvalNodeArena& arena
+// The result has null kids if there's nothing left.
+inline SumValue DedupIndex::SubtractSum(
+    SumValue t, const Drop* begin, const Drop* end, int depth, EvalNodeArena& arena
 ) {
   const int idx = 2 * depth;
-  int points = t->points_;
+  const int num_children = t.kids->Count();
+  int points = t.bound;
+  for (int i = 0; i < num_children; i++) points -= t.kids->children_[i]->bound_;
   while (begin < end && begin->path[idx] == 0) {
     points -= begin->points;
     begin++;
@@ -229,21 +229,21 @@ inline SumNode* DedupIndex::SubtractSum(
     throw runtime_error("DedupIndex: subtracted more points than a node has");
   }
 
-  int num_children = t->NumChildren();
   ChoiceNode* children[MAX_CELLS];
-  copy_n(t->children_, num_children, children);
-  uint32_t child_cells = t->child_cells_;
+  copy_n(t.kids->children_, num_children, children);
+  uint32_t child_cells = t.kids->child_cells_;
   for (const Drop* range_start = begin; range_start < end;) {
     int cell = range_start->path[idx] - 1;
     const Drop* range_end = range_start + 1;
     while (range_end < end && range_end->path[idx] == cell + 1) {
       range_end++;
     }
-    if (!(t->child_cells_ & (1u << cell))) {
+    if (!(t.kids->child_cells_ & (1u << cell))) {
       throw runtime_error("DedupIndex: path not found in tree");
     }
-    int i = popcount(t->child_cells_ & ((1u << cell) - 1));
-    children[i] = SubtractChoice(t->children_[i], range_start, range_end, depth, arena);
+    int i = popcount(t.kids->child_cells_ & ((1u << cell) - 1));
+    children[i] =
+        SubtractChoice(t.kids->children_[i], range_start, range_end, depth, arena);
     if (!children[i]) {
       child_cells &= ~(1u << cell);
     }
@@ -253,14 +253,11 @@ inline SumNode* DedupIndex::SubtractSum(
   int num_out = popcount(child_cells);
   if (num_out == 0) {
     if (points == 0) {
-      return nullptr;
+      return {nullptr, 0};
     }
-    if (points <= NUM_INTERNED) {
-      return arena.GetCanonicalNode(points);
-    }
+    return {arena.NoChildren(), (uint32_t)points};
   }
-  auto n = arena.NewSumNodeWithCapacity(num_out);
-  n->points_ = points;
+  auto n = arena.NewNodeWithCapacity<SumChildren>(num_out);
   n->child_cells_ = child_cells;
   uint32_t bound = points;
   int out = 0;
@@ -270,8 +267,7 @@ inline SumNode* DedupIndex::SubtractSum(
       bound += children[i]->bound_;
     }
   }
-  n->bound_ = bound;
-  return n;
+  return {n, bound};
 }
 
 inline ChoiceNode* DedupIndex::SubtractChoice(
@@ -283,8 +279,8 @@ inline ChoiceNode* DedupIndex::SubtractChoice(
 ) {
   const int idx = 2 * depth + 1;
   int num_children = c->NumChildren();
-  SumNode* children[32];
-  copy_n(c->children_, num_children, children);
+  SumValue children[32];
+  for (int i = 0; i < num_children; i++) children[i] = c->children_[i].Value();
   uint32_t child_letters = c->child_letters_;
   for (const Drop* range_start = begin; range_start < end;) {
     int letter = range_start->path[idx] - 1;
@@ -297,8 +293,8 @@ inline ChoiceNode* DedupIndex::SubtractChoice(
     }
     int i = popcount(c->child_letters_ & ((1u << letter) - 1));
     children[i] =
-        SubtractSum(c->children_[i], range_start, range_end, depth + 1, arena);
-    if (!children[i]) {
+        SubtractSum(c->children_[i].Value(), range_start, range_end, depth + 1, arena);
+    if (!children[i].kids) {
       child_letters &= ~(1u << letter);
     }
     range_start = range_end;
@@ -313,9 +309,9 @@ inline ChoiceNode* DedupIndex::SubtractChoice(
   uint32_t bound = 0;
   int out = 0;
   for (int i = 0; i < num_children; i++) {
-    if (children[i]) {
+    if (children[i].kids) {
       n->children_[out++] = children[i];
-      bound = max(bound, (uint32_t)children[i]->bound_);
+      bound = max(bound, children[i].bound);
     }
   }
   n->bound_ = bound;

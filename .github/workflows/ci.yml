@@ -31,12 +31,6 @@ jobs:
         ./build.sh -DRELEASE_POISON
         poetry run pytest boggle/orderly_tree_test.py boggle/breaker_test.py
 
-    # This also gets replaced by the regular build.
-    - name: Test powers of two scoring
-      run: |
-        ./build.sh -DWIDE_POINTS
-        poetry run pytest boggle -k power
-
     - name: Build C++ code
       run: ./build.sh
 

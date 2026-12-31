@@ -33,6 +33,8 @@ class NodeRef {
     uintptr_t arena = reinterpret_cast<uintptr_t>(this) & ~(NODE_REF_RANGE - 1);
     return reinterpret_cast<T*>(arena | (uintptr_t{low_bits_} << 2));
   }
+  // Whether this points to the first thing in the arena.
+  bool IsFirst() const { return low_bits_ == 0; }
   operator T*() const { return get(); }
   T* operator->() const { return get(); }
 

@@ -17,13 +17,13 @@ using namespace std;
 
 class ChoiceNode;
 class SumNode;
+class SumChildren;
+struct SumValue;
 
 // Address space for each arena. Only the part that's been written takes up memory.
 const uint64_t EVAL_NODE_ARENA_SIZE = NODE_REF_RANGE;
 // Granularity of BytesAllocated().
 const uint64_t EVAL_NODE_ARENA_CHUNK = 64 << 20;
-
-constexpr int NUM_INTERNED = 128;
 
 // Nodes live in a single address range because that's what NodeRef needs. This limits a
 // tree, along with everything that's forced from it, to 16 GB.
@@ -46,12 +46,12 @@ class EvalNodeArena {
   template <typename T>
   T* NewNodeWithCapacity(uint8_t capacity);
 
-  SumNode* NewSumNodeWithCapacity(uint8_t capacity);
+  SumNode* NewRoot(SumValue value);
   ChoiceNode* NewChoiceNodeWithCapacity(uint8_t capacity);
 
-  SumNode* GetCanonicalNode(int points) {
-    assert(points >= 1 && points <= NUM_INTERNED);
-    return canonical_nodes_[points - 1];
+  // What every leaf SumNode has as its children.
+  const SumChildren* NoChildren() const {
+    return reinterpret_cast<SumChildren*>(base_);
   }
 
   // For testing
@@ -63,7 +63,6 @@ class EvalNodeArena {
   uint64_t num_nodes_;
   uint64_t tip_;
   uint64_t allocated_;  // the highest that tip_ has been, rounded up to a whole chunk
-  vector<SumNode*> canonical_nodes_;
 };
 
 unique_ptr<EvalNodeArena> create_eval_node_arena();
