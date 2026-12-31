@@ -264,7 +264,6 @@ You can find lists of the highest-scoring boards found via exhaustive search, as
 [#202]: https://github.com/danvk/hybrid-boggle/pull/202
 [#206]: https://github.com/danvk/hybrid-boggle/pull/206
 [#210]: https://github.com/danvk/hybrid-boggle/pull/210
-[#212]: https://github.com/danvk/hybrid-boggle/pull/212
 
 ## Side Quests
 
@@ -294,13 +293,13 @@ An exhaustive search has proven that `gesorntreaieslps` has the most words of an
 
 ### Powers of two Boggle
 
-In regular Boggle, words with more than eight letters aren't worth any extra points. What if each extra letter doubled a word's score? Three letter words would be worth 1 point, four letter words 2 points, and so on up to 16,384 points for a 17-letter word. The code for this is in [#212], which adds a `--scoring powers` flag.
+In regular Boggle, words with more than eight letters aren't worth any extra points. What if each extra letter doubled a word's score? Three letter words would be worth 1 point, four letter words 2 points, and so on up to 16,384 points for a 17-letter word. Pass `--scoring powers` to play this way.
 
 The best 4x4 board for ENABLE2K is ✅ `rpqaselinifcoita` (44,726 points), which contains "prequalifications." An exhaustive search proved this in about 220 CPU hours. It found 40,754 boards with 40,000 or more points, and every one of them contains that word. The [top 100][powers-100] are in the `results` directory.
 
 Hill climbing doesn't work well here, since changing one letter can remove the longest word and most of the points. The best board it found in 50 runs only scored 28,542.
 
-To reproduce this, check out the `powers-of-two` branch. Breaking board classes with this scoring requires a special build that leaves more room for points. It only supports boards up to 4x4:
+Breaking board classes with this scoring requires a special build that leaves more room for points. It only supports boards up to 4x4:
 
 ```sh
 ./build.sh -DWIDE_POINTS
