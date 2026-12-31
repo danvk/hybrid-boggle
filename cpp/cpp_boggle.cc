@@ -61,6 +61,7 @@ void declare_boggler(py::module& m, const string& pyclass_name) {
 
 PYBIND11_MODULE(cpp_boggle, m) {
   m.doc() = "C++ Boggle Solving Tools";
+  m.attr("WIDE_POINTS") = kWidePoints;
 
   m.def(
       "set_word_scores",

@@ -53,7 +53,7 @@ class DedupIndex {
   uint64_t NumEntries() const { return entry_paths_.size(); }
   uint64_t Bytes() const {
     return path_data_.capacity() + path_offsets_.capacity() * 4 +
-           points_.capacity() * 2 + guard_letters_.capacity() * 2 +
+           points_.capacity() * 4 + guard_letters_.capacity() * 2 +
            entry_offsets_.capacity() * 4 + entry_paths_.capacity() * 4 +
            mark_.capacity() * 4;
   }
@@ -78,7 +78,7 @@ class DedupIndex {
   // For each path: its core pairs, points and letters on the guard cells (+1, 0=none).
   vector<uint8_t> path_data_;
   vector<uint32_t> path_offsets_;
-  vector<uint16_t> points_;
+  vector<uint32_t> points_;
   vector<array<uint8_t, 2>> guard_letters_;
 
   // Entries, grouped by guard: entry_paths_[entry_offsets_[k]:entry_offsets_[k+1]]
@@ -99,7 +99,7 @@ class DedupIndex {
 
   struct Drop {
     array<uint8_t, 2 * MAX_CELLS> path;
-    uint16_t points;
+    uint32_t points;
   };
   SumNode* SubtractSum(
       const SumNode* t, const Drop* begin, const Drop* end, int depth, EvalNodeArena& a
