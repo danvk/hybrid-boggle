@@ -31,7 +31,7 @@ def add_standard_args(
         default="points",
         help="Score words with standard Boggle points, count each word as one point to "
         "find boards with the most words, or double the points for each extra letter "
-        "(1, 2, 4, 8, ...). To break boards with powers, build with -DWIDE_POINTS.",
+        "(1, 2, 4, 8, ...).",
     )
 
     if random_seed:

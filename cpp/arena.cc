@@ -43,12 +43,7 @@ static char* TakeAddressRange() {
 
 EvalNodeArena::EvalNodeArena()
     : base_(TakeAddressRange()), num_nodes_(0), tip_(0), allocated_(0) {
-  canonical_nodes_.resize(NUM_INTERNED);
-  for (int i = 0; i < NUM_INTERNED; i++) {
-    canonical_nodes_[i] = NewSumNodeWithCapacity(0);
-    canonical_nodes_[i]->points_ = i + 1;
-    canonical_nodes_[i]->bound_ = i + 1;
-  }
+  NewNodeWithCapacity<SumChildren>(0);
 }
 
 EvalNodeArena::~EvalNodeArena() {
@@ -69,8 +64,14 @@ void EvalNodeArena::Grow() {
   }
 }
 
-SumNode* EvalNodeArena::NewSumNodeWithCapacity(uint8_t capacity) {
-  return NewNodeWithCapacity<SumNode>(capacity);
+SumNode* EvalNodeArena::NewRoot(SumValue value) {
+  SumNode* root = reinterpret_cast<SumNode*>(base_ + tip_);
+  tip_ += sizeof(SumNode);
+  if (tip_ > allocated_) {
+    Grow();
+  }
+  *root = value;
+  return root;
 }
 
 ChoiceNode* EvalNodeArena::NewChoiceNodeWithCapacity(uint8_t capacity) {
@@ -78,8 +79,5 @@ ChoiceNode* EvalNodeArena::NewChoiceNodeWithCapacity(uint8_t capacity) {
 }
 
 SumNode* EvalNodeArena::NewRootNodeWithCapacity(uint8_t capacity) {
-  auto root = NewSumNodeWithCapacity(capacity);
-  root->points_ = 0;
-  root->bound_ = 0;
-  return root;
+  return NewRoot({NoChildren(), 0});
 }

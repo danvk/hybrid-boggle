@@ -299,10 +299,9 @@ The best 4x4 board for ENABLE2K is ✅ `rpqaselinifcoita` (44,726 points), which
 
 Hill climbing doesn't work well here, since changing one letter can remove the longest word and most of the points. The best board it found in 50 runs only scored 28,542.
 
-Breaking board classes with this scoring requires a special build that leaves more room for points. It only supports boards up to 4x4:
+This is the command for the full search:
 
 ```sh
-./build.sh -DWIDE_POINTS
 poetry run python -m boggle.break_all 'aeijou bcdfgmpqvwxz hklnrsty, corner:abcdefghijklmnopqrstuvwxyz' 40000 --size 44 --scoring powers --switchover_score 125000
 ```
 

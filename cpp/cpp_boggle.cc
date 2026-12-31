@@ -61,7 +61,6 @@ void declare_boggler(py::module& m, const string& pyclass_name) {
 
 PYBIND11_MODULE(cpp_boggle, m) {
   m.doc() = "C++ Boggle Solving Tools";
-  m.attr("WIDE_POINTS") = kWidePoints;
 
   m.def(
       "set_word_scores",
@@ -162,7 +161,6 @@ PYBIND11_MODULE(cpp_boggle, m) {
       .def_property_readonly("points", &SumNode::Points)
       .def("node_count", &SumNode::NodeCount)
       .def("word_count", &SumNode::WordCount)
-      .def("set_bounds_for_testing", &SumNode::SetBoundsForTesting)
       .def(
           "orderly_force_cell",
           &SumNode::OrderlyForceCell,

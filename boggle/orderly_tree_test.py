@@ -3,7 +3,7 @@ import math
 import random
 
 import pytest
-from cpp_boggle import WIDE_POINTS, Trie
+from cpp_boggle import Trie
 from inline_snapshot import external, outsource, snapshot
 
 from boggle.boggler import PyBoggler, set_scoring
@@ -719,7 +719,6 @@ def power_scoring():
     set_scoring("points")
 
 
-@pytest.mark.skipif(not WIDE_POINTS, reason="needs -DWIDE_POINTS")
 def test_power_scoring_tree(power_scoring):
     dims = (4, 4)
     cells = POWERS_BOARD.split(" ")
@@ -746,11 +745,3 @@ def test_power_scoring_tree(power_scoring):
             node = next_node
         # The multi-Boggle score can count a word more than once.
         assert node.bound == boggler.multiboggle_score(board)
-
-
-@pytest.mark.skipif(WIDE_POINTS, reason="works with -DWIDE_POINTS")
-def test_power_scoring_overflow(power_scoring):
-    _, otb = get_trie_otb("wordlists/enable2k.txt", (4, 4), is_python=False)
-    assert otb.parse_board(POWERS_BOARD)
-    with pytest.raises(RuntimeError, match="WIDE_POINTS"):
-        otb.build_tree(otb.create_arena())
