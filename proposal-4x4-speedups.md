@@ -101,7 +101,7 @@ The result has the same bounds as building the child from scratch with `dedup=Tr
 
 ### Implementation
 
-It's on this branch. `--dedup_min_paths N` builds the index for classes with at least N word paths. The default is 20,000,000, and 0 turns it off.
+It's on this branch. `--dedup_min_paths N` builds the index for classes with at least N word paths. The default was 20,000,000, and was later raised to 40,000,000 based on timings on AWS. 0 turns it off.
 - `cpp/dedup_index.h` holds the index and the subtraction.
 - `OrderlyTreeBuilder::BuildDedupIndex` builds it from the builder's path list.
 - `HybridTreeBreaker.force_and_filter` calls `subtract` after forcing the second guard cell.
