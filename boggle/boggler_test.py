@@ -79,6 +79,21 @@ def test44_word_scoring(get_trie, Boggler, word_scoring):
     assert b.score("perslatgsineters") == 1045
 
 
+@pytest.fixture
+def power_scoring():
+    set_scoring("powers")
+    yield
+    set_scoring("points")
+
+
+@pytest.mark.parametrize("get_trie, Boggler", PARAMS)
+def test44_power_scoring(get_trie, Boggler, power_scoring):
+    t = get_trie()
+    b = Boggler(t, (4, 4))
+    assert b.score("rpqaselinifcoita") == 44726  # has "prequalifications"
+    assert b.score("cineqetnsniasesl") == 28542
+
+
 @pytest.mark.parametrize("get_trie, Boggler", PARAMS)
 def test55(get_trie, Boggler):
     t = get_trie()

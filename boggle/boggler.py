@@ -4,7 +4,13 @@ from boggle.trie import PyTrie, make_lookup_table
 #                     1, 2, 3, 4, 5, 6, 7,  8,     9..25
 POINT_SCORES = tuple([0, 0, 0, 1, 1, 2, 3, 5, 11] + [11 for _ in range(9, 26)])
 WORD_SCORES = tuple([0, 0, 0] + [1 for _ in range(3, 26)])
-SCORING_SCHEMES = {"points": POINT_SCORES, "words": WORD_SCORES}
+# A word with n letters is worth 2^(n-3) points.
+POWER_SCORES = tuple([0, 0, 0] + [2 ** (n - 3) for n in range(3, 26)])
+SCORING_SCHEMES = {
+    "points": POINT_SCORES,
+    "words": WORD_SCORES,
+    "powers": POWER_SCORES,
+}
 # A list, updated in place by set_scoring, so that `from boggle.boggler import SCORES`
 # sees the change.
 SCORES = list(POINT_SCORES)
@@ -15,6 +21,7 @@ def set_scoring(scheme: str):
     """Set word scores for both the Python and C++ implementations in this process.
 
     "points" is standard Boggle scoring; "words" counts each word as one point.
+    "powers" doubles the points for each extra letter: 1, 2, 4, 8, ...
     """
     import cpp_boggle
 

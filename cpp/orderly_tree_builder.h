@@ -88,7 +88,7 @@ class OrderlyTreeBuilder : public BoardClassBoggler<M, N> {
   struct WordPath {
     array<uint8_t, 2 * M * N> path;
     uint32_t word_id;
-    uint16_t points;  // Summed over distinct words with the same path.
+    uint32_t points;  // Summed over distinct words with the same path.
   };
 
   TreeBuilderStats GetStats() const { return stats_; }
@@ -157,6 +157,9 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   TreeBuilderStats stats{};
   index_.reset();
   auto start = chrono::high_resolution_clock::now();
+  if (M * N > kCellBits) {
+    throw runtime_error("Trees for this board size don't work with -DWIDE_POINTS");
+  }
   // cout << "alignment_of<EvalNode>=" << alignment_of<EvalNode>() << endl;
   // cout << "sizeof<WordPath>=" << sizeof(WordPath) << endl;
   // cout << "sizeof(WordPath.data)=" << sizeof(words_[0].path.data()) << endl;
@@ -225,6 +228,14 @@ const SumNode* OrderlyTreeBuilder<M, N>::BuildTree(
   // PrintWordList();
 
   auto root = RangeToSumNode(words_, {0, words_.size()}, 0, arena);
+  // Forcing adds up nodes' points, but no node ever has more points than the root's
+  // bound. With standard scoring, points are always far below that bound.
+  if (*max_element(begin(gWordScores), end(gWordScores)) > kMaxStandardScore &&
+      root->bound_ > kMaxPoints) {
+    throw runtime_error(
+        "Points could overflow with this scoring. Rebuild with ./build.sh -DWIDE_POINTS"
+    );
+  }
 
   auto end4 = chrono::high_resolution_clock::now();
   duration = chrono::duration_cast<chrono::milliseconds>(end4 - end3).count();
@@ -857,6 +868,9 @@ SumNode* OrderlyTreeBuilder<M, N>::RangeToSumNode(
   int points = 0;
   if (PathLength(words[start].path) == depth) {
     points = words[start].points;
+    if (points > kMaxPoints) {
+      throw runtime_error("A path has more points than fit in a SumNode");
+    }
     ++start;
   }
 
