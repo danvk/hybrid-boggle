@@ -12,7 +12,6 @@ https://algorithmafternoon.com/strategies/mu_plus_lambda_evolution_strategy/
 """
 
 import argparse
-import functools
 import multiprocessing
 import random
 import time
@@ -23,6 +22,7 @@ from cpp_boggle import Symmetry
 
 from boggle.anneal import A_TO_Z, initial_board
 from boggle.args import add_standard_args, get_trie_and_boggler_from_args
+from boggle.dimensional_bogglers import VariantBogglers
 
 
 def get_valid_letters(args):
@@ -66,6 +66,27 @@ def neighbors(board: str, valid_letters: Sequence[int]):
     return out
 
 
+def make_score_neighbors(trie, boggler, args):
+    """Returns a function that scores all the neighbors of a board.
+
+    It returns (score, board) tuples for the ones that score at least min_score.
+    """
+    if args.python:
+
+        def score_neighbors(board: str, min_score: int, valid_letters: Sequence[int]):
+            scores = ((boggler.score(n), n) for n in neighbors(board, valid_letters))
+            return [(score, n) for score, n in scores if score >= min_score]
+
+    else:
+        variant_boggler = VariantBogglers[args.size // 10, args.size % 10](trie)
+
+        def score_neighbors(board: str, min_score: int, valid_letters: Sequence[int]):
+            letters = "".join(chr(c) for c in valid_letters)
+            return variant_boggler.score_variants(board, min_score, letters)
+
+    return score_neighbors
+
+
 def get_process_id():
     ids = multiprocessing.current_process()._identity
     if len(ids) == 0:
@@ -100,37 +121,32 @@ def hillclimb(task: int):
         for _ in range(args.pool_size)
     ]
 
-    @functools.cache
-    def get_score(bd: str):
-        # This is a convenient place to make adjustments to the score, e.g.
-        # to require a "q" on the board or to exclude high-scoring boards to test
-        # whether hill climbing can find other boards in their absence.
-        # if "q" not in bd:
-        #     return 0
-        score = boggler.score(bd)
-        # if score > 3512:
-        #     score = 1000
-        return score
-
     start_s = time.time()
-    best_score = max(get_score(bd) for bd in pool)
+    scores = sorted({(boggler.score(bd), bd) for bd in pool}, reverse=True)
 
+    # The lowest score in the pool never goes down. So once we've tried all the neighbors
+    # of a board, there's no need to do it again: any that aren't in the pool now will
+    # never make it back in.
+    expanded = set()
     num_iter = 0
     while True:
         num_iter += 1
-        ns = {
-            sym.canonicalize(n) for seed in pool for n in neighbors(seed, valid_letters)
-        }
-        scores = [(get_score(n), n) for n in ns]
-        scores.sort(reverse=True)
-        scores = scores[: args.pool_size]
+        min_score = scores[-1][0] if len(scores) == args.pool_size else 0
+        new_boards = [bd for _, bd in scores if bd not in expanded]
+        expanded.update(new_boards)
+        candidates = {*scores}
+        for bd in new_boards:
+            candidates.update(
+                (score, sym.canonicalize(n))
+                for score, n in hillclimb.score_neighbors(bd, min_score, valid_letters)
+            )
+        new_scores = sorted(candidates, reverse=True)[: args.pool_size]
         elapsed_s = time.time() - start_s
-        line = f"#{me} {elapsed_s:.3f}s {num_iter=}: {len(pool)} -> {len(ns)} {max(scores)=} {min(scores)=}"
+        line = f"#{me} {elapsed_s:.3f}s {num_iter=}: {len(new_boards)} -> {len(candidates)} {max(new_scores)=} {min(new_scores)=}"
         print_and_write(line)
-        new_pool = [bd for _, bd in scores]
-        if new_pool == pool:
+        if new_scores == scores:
             break
-        pool = new_pool
+        scores = new_scores
 
     best_score, best_bd = max(scores)
     elapsed_s = time.time() - start_s
@@ -143,6 +159,7 @@ def hillclimb_init(args):
     trie, boggler = get_trie_and_boggler_from_args(args)
     hillclimb.trie = trie  # not used directly, but must not be GC'd
     hillclimb.boggler = boggler
+    hillclimb.score_neighbors = make_score_neighbors(trie, boggler, args)
     if args.random_seed >= 0:
         hillclimb.random_seed = args.random_seed
     else:

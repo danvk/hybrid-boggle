@@ -53,6 +53,7 @@ class CompactTrie {
   }
 
   const Node* Nodes() const { return nodes_.data(); }
+  size_t NumNodes() const { return nodes_.size(); }
 
   // One byte per node. StartRun returns a mark that isn't on any of them.
   uint8_t* Marks() { return marks_.data(); }

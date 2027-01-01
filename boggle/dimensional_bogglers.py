@@ -20,6 +20,13 @@ from cpp_boggle import (
     OrderlyTreeBuilder44,
     OrderlyTreeBuilder45,
     OrderlyTreeBuilder55,
+    VariantBoggler22,
+    VariantBoggler23,
+    VariantBoggler33,
+    VariantBoggler34,
+    VariantBoggler44,
+    VariantBoggler45,
+    VariantBoggler55,
 )
 
 Bogglers = {
@@ -50,6 +57,16 @@ OrderlyTreeBuilders = {
     (4, 4): OrderlyTreeBuilder44,
     (4, 5): OrderlyTreeBuilder45,
     (5, 5): OrderlyTreeBuilder55,
+}
+
+VariantBogglers = {
+    (2, 2): VariantBoggler22,
+    (2, 3): VariantBoggler23,
+    (3, 3): VariantBoggler33,
+    (3, 4): VariantBoggler34,
+    (4, 4): VariantBoggler44,
+    (4, 5): VariantBoggler45,
+    (5, 5): VariantBoggler55,
 }
 
 

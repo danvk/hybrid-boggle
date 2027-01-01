@@ -13,6 +13,21 @@ using std::vector;
 #include "orderly_tree_builder.h"
 #include "symmetry.h"
 #include "trie.h"
+#include "variant_boggler.h"
+
+template <int M, int N>
+void declare_variant_boggler(py::module& m, const string& pyclass_name) {
+  using BB = VariantBoggler<M, N>;
+  py::class_<BB>(m, pyclass_name.c_str())
+      .def(py::init<Trie*>())
+      .def(
+          "score_variants",
+          &BB::ScoreVariants,
+          py::arg("board"),
+          py::arg("min_score") = 0,
+          py::arg("letters") = "abcdefghijklmnopqrstuvwxyz"
+      );
+}
 
 // See https://stackoverflow.com/a/47749076/388951
 template <int M, int N>
@@ -111,6 +126,14 @@ PYBIND11_MODULE(cpp_boggle, m) {
   declare_boggler<4, 4>(m, "Boggler44");
   declare_boggler<4, 5>(m, "Boggler45");
   declare_boggler<5, 5>(m, "Boggler55");
+
+  declare_variant_boggler<2, 2>(m, "VariantBoggler22");
+  declare_variant_boggler<2, 3>(m, "VariantBoggler23");
+  declare_variant_boggler<3, 3>(m, "VariantBoggler33");
+  declare_variant_boggler<3, 4>(m, "VariantBoggler34");
+  declare_variant_boggler<4, 4>(m, "VariantBoggler44");
+  declare_variant_boggler<4, 5>(m, "VariantBoggler45");
+  declare_variant_boggler<5, 5>(m, "VariantBoggler55");
 
   declare_bucket_boggler<2, 2>(m, "BucketBoggler22");
   declare_bucket_boggler<2, 3>(m, "BucketBoggler23");
