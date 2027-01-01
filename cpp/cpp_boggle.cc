@@ -70,6 +70,9 @@ PYBIND11_MODULE(cpp_boggle, m) {
         if (scores.size() != n) {
           throw std::invalid_argument("Expected " + std::to_string(n) + " scores");
         }
+        if (scores[0] != 0) {
+          throw std::invalid_argument("A word with no letters must be worth no points");
+        }
         std::copy(scores.begin(), scores.end(), gWordScores);
       },
       "Set points by word length for every Boggler and tree builder in this process."
