@@ -102,6 +102,21 @@ def test55(get_trie, Boggler):
     assert b.score("ititinstietbulseutiarsaba") == 810
 
 
+def test_marks_wrap_around():
+    # The C++ Boggler has one-byte marks, so they repeat after 255 boards.
+    b = cpp_boggler(get_cpp_trie(), (4, 4))
+    for gap in range(250, 260):
+        assert b.score("perslatgsineters") == 3625
+        for _ in range(gap):
+            assert b.score("z" * 16) == 0
+
+
+@pytest.mark.parametrize("get_trie, Boggler", PARAMS)
+def test_score_with_blank_cells(get_trie, Boggler):
+    b = Boggler(get_trie(), (4, 4))
+    assert b.score("abc.def.gei.....") == Boggler(get_trie(), (3, 3)).score("abcdefgei")
+
+
 @pytest.mark.parametrize("get_trie, Boggler", PARAMS)
 def test_find_words(get_trie, Boggler):
     t = get_trie()
